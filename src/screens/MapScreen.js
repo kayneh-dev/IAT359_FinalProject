@@ -16,7 +16,8 @@ export default function MapScreen({ color }) {
   const [region, setRegion] = useState(null);
   const [buses, setBuses] = useState([]);
   const [batteryLevel,setBatteryLevel] = useState(1);
-  const isBatteryLow = batteryLevel <= 0.2;
+  const [testLow,setTestLow] = useState(false);
+  const isBatteryLow = testLow || batteryLevel <= 0.2;
 
   async function updateLocation() {
     const { status } = await Location.requestForegroundPermissionsAsync();
@@ -185,7 +186,7 @@ export default function MapScreen({ color }) {
         </MapView>)
 
         : (<Text>getting location...</Text>)}
-         <Text style={styles.batteryText}>Battery {Math.round(batteryLevel*100)}%{isBatteryLow ? " - low, buses update every 30s" : ""}</Text>
+         <Text style={styles.batteryText} onLongPress={() => setTestLow(!testLow)}>Battery {Math.round(batteryLevel*100)}%{isBatteryLow ? " - low, buses update every 30s" : ""}{testLow ? " (test)" : ""}</Text>
       <View style={styles.card}>
         <ScrollView showsVerticalScrollIndicator={false}>
           {selectedStop ? (
