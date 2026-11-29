@@ -125,7 +125,11 @@ export default function MapScreen({ color }) {
   useEffect(() => {
     async function getBattery(){
       const level = await Battery.getBatteryLevelAsync();
-      setBatteryLevel(level);
+      if(level < 0){
+        setBatteryLevel(1);
+      }else{
+        setBatteryLevel(level);
+      }
     }
     getBattery();
     const subscription = Battery.addBatteryLevelListener((event) => {
