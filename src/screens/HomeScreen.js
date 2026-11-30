@@ -9,9 +9,11 @@ import {
   Text,
   View,
 } from "react-native";
+
 import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { collection, getDocs } from "firebase/firestore";
+
 import { db, firebase_auth } from "../firebaseConfig";
 import { themes } from "../theme";
 
@@ -19,17 +21,21 @@ import { themes } from "../theme";
 // THEME COLOURS
 // ==========================================
 
+// Keep the existing Settings themes.
+// The default palette uses the official SFU colours.
 const homePalettes = {
   [themes.red]: {
     primary: "#CC0633",
     dark: "#A6192E",
     tint: "#FCEEF1",
   },
+
   [themes.blue]: {
     primary: "#245C7C",
     dark: "#17435E",
     tint: "#EAF3F8",
   },
+
   [themes.green]: {
     primary: "#24613C",
     dark: "#19472C",
@@ -41,12 +47,14 @@ const homePalettes = {
 // REUSABLE UI COMPONENTS
 // ==========================================
 
+// Round weather values and handle missing data.
 function formatWeatherValue(value, suffix) {
   return Number.isFinite(value)
     ? `${Math.round(value)}${suffix}`
     : "Unavailable";
 }
 
+// Display individual weather measurements.
 function WeatherMetric({ label, value, icon, accent }) {
   return (
     <View style={styles.metric}>
@@ -54,12 +62,14 @@ function WeatherMetric({ label, value, icon, accent }) {
 
       <View style={styles.metricDetails}>
         <Text style={styles.metricLabel}>{label}</Text>
+
         <Text style={styles.metricValue}>{value}</Text>
       </View>
     </View>
   );
 }
 
+// Reusable navigation shortcut.
 function QuickAction({ title, icon, onPress, accent, tint }) {
   return (
     <Pressable
@@ -83,67 +93,185 @@ function QuickAction({ title, icon, onPress, accent, tint }) {
 // WEATHER API
 // ==========================================
 
+// Current Vancouver weather is used as a fallback
+// if the user has no linked commute destination.
 const WEATHER_URL =
   "https://api.open-meteo.com/v1/forecast" +
   "?latitude=49.2827&longitude=-123.1207" +
   "&current=temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m" +
   "&timezone=America%2FVancouver";
 
-// Convert weather codes into readable labels and icons.
+// ==========================================
+// WEATHER FORECAST HELPER FUNCTIONS
+// ==========================================
+
+// Check whether the saved geographic coordinates are valid.
+// Older commute documents may not contain coordinates.
+function validCoordinates(latitude, longitude) {
+  return (
+    Number.isFinite(latitude) &&
+    Number.isFinite(longitude) &&
+    latitude >= -90 &&
+    latitude <= 90 &&
+    longitude >= -180 &&
+    longitude <= 180
+  );
+}
+
+// Open-Meteo provides forecasts in hourly intervals.
+// Round the departure time to the nearest hour.
+//
+// For example:
+// 08:15 becomes 08:00
+// 08:30 becomes 09:00
+// 08:45 becomes 09:00
+//
+// Convert the time into a Unix timestamp so that
+// we can compare it with the API response.
+function getForecastTimestamp(departure) {
+  return Math.round(departure.getTime() / 3600000) * 3600;
+}
+
+// Create a weather API URL using the selected
+// destination's latitude and longitude.
+function getForecastUrl(latitude, longitude) {
+  return (
+    "https://api.open-meteo.com/v1/forecast" +
+    "?latitude=" +
+    latitude +
+    "&longitude=" +
+    longitude +
+    "&hourly=temperature_2m,apparent_temperature,precipitation_probability,weather_code,wind_speed_10m" +
+    "&timezone=GMT" +
+    "&timeformat=unixtime" +
+    "&forecast_days=9"
+  );
+}
+
+// Retrieve the weather forecast for a specific hour.
+//
+// Open-Meteo returns hourly information in arrays.
+// Each index corresponds to the same forecast time.
+function readHourlyForecast(data, timestamp) {
+  const hourly = data.hourly;
+
+  // Check whether hourly forecast data exists.
+  if (!Array.isArray(hourly?.time)) {
+    throw new Error("Hourly forecast is missing");
+  }
+
+  // Find the index that matches the requested time.
+  const index = hourly.time.indexOf(timestamp);
+
+  if (index === -1) {
+    throw new Error("Forecast for the requested time is unavailable");
+  }
+
+  // Retrieve each weather measurement using
+  // the same index from the corresponding array.
+  const weather = {
+    temperature_2m: hourly.temperature_2m?.[index],
+
+    apparent_temperature: hourly.apparent_temperature?.[index],
+
+    precipitation_probability: hourly.precipitation_probability?.[index],
+
+    weather_code: hourly.weather_code?.[index],
+
+    wind_speed_10m: hourly.wind_speed_10m?.[index],
+  };
+
+  // Make sure the temperature is available.
+  if (!Number.isFinite(weather.temperature_2m)) {
+    throw new Error("Temperature forecast is unavailable");
+  }
+
+  return weather;
+}
+
+// Convert the forecast timestamp into readable text.
+//
+// Example:
+// Tomorrow · 09:00 forecast
+function forecastLabel(timestamp, now) {
+  const date = new Date(timestamp * 1000);
+
+  const hours = String(date.getHours()).padStart(2, "0");
+
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+
+  return dateLabel(date, now) + " · " + hours + ":" + minutes + " forecast";
+}
+
+// ==========================================
+// WEATHER CONDITIONS AND ICONS
+// ==========================================
+
+// Convert Open-Meteo weather codes into
+// readable descriptions and corresponding icons.
 function getWeatherDisplay(code) {
-  if (code === 0)
+  if (code === 0) {
     return {
       label: "Clear sky",
       icon: "sunny-outline",
     };
+  }
 
-  if (code === 1 || code === 2)
+  if (code === 1 || code === 2) {
     return {
       label: "Partly cloudy",
       icon: "partly-sunny-outline",
     };
+  }
 
-  if (code === 3)
+  if (code === 3) {
     return {
       label: "Overcast",
       icon: "cloud-outline",
     };
+  }
 
-  if (code === 45 || code === 48)
+  if (code === 45 || code === 48) {
     return {
       label: "Foggy",
       icon: "reorder-three-outline",
     };
+  }
 
-  if (code >= 51 && code <= 67)
+  if (code >= 51 && code <= 67) {
     return {
       label: "Rain or drizzle",
       icon: "rainy-outline",
     };
+  }
 
-  if (code >= 71 && code <= 77)
+  if (code >= 71 && code <= 77) {
     return {
       label: "Snow",
       icon: "snow-outline",
     };
+  }
 
-  if (code >= 80 && code <= 82)
+  if (code >= 80 && code <= 82) {
     return {
       label: "Rain showers",
       icon: "rainy-outline",
     };
+  }
 
-  if (code === 85 || code === 86)
+  if (code === 85 || code === 86) {
     return {
       label: "Snow showers",
       icon: "snow-outline",
     };
+  }
 
-  if (code >= 95)
+  if (code >= 95) {
     return {
       label: "Thunderstorm",
       icon: "thunderstorm-outline",
     };
+  }
 
   return {
     label: "Conditions unavailable",
@@ -151,19 +279,58 @@ function getWeatherDisplay(code) {
   };
 }
 
-// Generate travel advice based on weather conditions.
-function weatherAdvice(code) {
-  if (code >= 51 && code <= 67) return "Consider bringing an umbrella.";
+// ==========================================
+// WEATHER-BASED TRAVEL ADVICE
+// ==========================================
 
-  if (code >= 80 && code <= 82)
-    return "Rain showers are possible. Bring a jacket.";
+// Generate advice using the retrieved weather conditions.
+function weatherAdvice(weather) {
+  const code = weather.weather_code;
 
-  if ((code >= 71 && code <= 77) || code === 85 || code === 86)
+  // Check whether the apparent temperature is
+  // 5 degrees Celsius or lower.
+  const cold =
+    Number.isFinite(weather.apparent_temperature) &&
+    weather.apparent_temperature <= 5;
+
+  // Thunderstorms
+  if (code >= 95) {
+    return "Check for weather alerts before heading out.";
+  }
+
+  // Freezing rain or drizzle
+  if ([56, 57, 66, 67].includes(code)) {
+    return "Allow extra time for icy conditions.";
+  }
+
+  // Snow conditions
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) {
     return "Allow extra time for winter weather.";
+  }
 
-  if (code === 45 || code === 48) return "Be careful around traffic in fog.";
+  // Fog
+  if (code === 45 || code === 48) {
+    return "Be careful around traffic in fog.";
+  }
 
-  return "Check the forecast before heading out.";
+  // Rain conditions or high precipitation probability
+  if (
+    (code >= 51 && code <= 67) ||
+    (code >= 80 && code <= 82) ||
+    (Number.isFinite(weather.precipitation_probability) &&
+      weather.precipitation_probability >= 60)
+  ) {
+    return cold
+      ? "Consider bringing an umbrella and a warm jacket."
+      : "Consider bringing an umbrella or rain jacket.";
+  }
+
+  // Cold weather
+  if (cold) {
+    return "Consider wearing a warm jacket.";
+  }
+
+  return "Check the weather before heading out.";
 }
 
 // ==========================================
@@ -171,14 +338,19 @@ function weatherAdvice(code) {
 // ==========================================
 
 // Find the next occurrence of a recurring commute.
+// The calculation uses the device's local time.
 function getNextDeparture(commute, now) {
-  if (!Array.isArray(commute.days) || typeof commute.time !== "string")
+  // Make sure the saved commute contains valid data.
+  if (!Array.isArray(commute.days) || typeof commute.time !== "string") {
     return null;
+  }
 
+  // Check the 24-hour time format.
   const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(commute.time);
 
   if (!match) return null;
 
+  // Check today and the next seven days.
   for (let offset = 0; offset <= 7; offset++) {
     const departure = new Date(now);
 
@@ -186,6 +358,8 @@ function getNextDeparture(commute, now) {
 
     departure.setHours(Number(match[1]), Number(match[2]), 0, 0);
 
+    // Check whether the weekday matches
+    // and the departure has not passed.
     if (
       commute.days.includes(departure.getDay()) &&
       departure.getTime() > now.getTime()
@@ -197,20 +371,25 @@ function getNextDeparture(commute, now) {
   return null;
 }
 
-// Convert a date into Today, Tomorrow, or a readable date.
+// Convert a date into Today, Tomorrow,
+// or a readable future date.
 function dateLabel(date, now) {
   const sameDay = (a, b) =>
     a.getFullYear() === b.getFullYear() &&
     a.getMonth() === b.getMonth() &&
     a.getDate() === b.getDate();
 
-  if (sameDay(date, now)) return "Today";
+  if (sameDay(date, now)) {
+    return "Today";
+  }
 
   const tomorrow = new Date(now);
 
   tomorrow.setDate(now.getDate() + 1);
 
-  if (sameDay(date, tomorrow)) return "Tomorrow";
+  if (sameDay(date, tomorrow)) {
+    return "Tomorrow";
+  }
 
   return date.toLocaleDateString("en-CA", {
     weekday: "short",
@@ -225,21 +404,38 @@ function dateLabel(date, now) {
 
 export default function HomeScreen({ navigation, color }) {
   const user = firebase_auth.currentUser;
+
   const uid = user?.uid;
 
   const firstName = user?.displayName?.trim().split(" ")[0] || "there";
 
-  // State management
+  // ==========================================
+  // STATE MANAGEMENT
+  // ==========================================
+
+  // Firestore commute state
   const [commutes, setCommutes] = useState([]);
-  const [weather, setWeather] = useState(null);
 
   const [loading, setLoading] = useState(true);
-  const [weatherLoading, setWeatherLoading] = useState(true);
 
   const [error, setError] = useState("");
-  const [weatherError, setWeatherError] = useState("");
 
+  // Weather state
+  //
+  // Store the request key together with the result
+  // to prevent old weather information from being
+  // displayed for a newly selected destination.
+  const [weatherResult, setWeatherResult] = useState({
+    key: null,
+    status: "loading",
+    data: null,
+    error: "",
+  });
+
+  // Current date and time
   const [now, setNow] = useState(new Date());
+
+  // Used to trigger a manual refresh.
   const [refreshNumber, setRefreshNumber] = useState(0);
 
   // Weather icon animation
@@ -247,30 +443,27 @@ export default function HomeScreen({ navigation, color }) {
 
   const hasShownWeatherIcon = useRef(false);
 
-  const showWeather = Boolean(weather && !weatherLoading && !weatherError);
-
-  const weatherDisplay = getWeatherDisplay(weather?.weather_code);
-
   // ==========================================
-  // RETRIEVE COMMUTES AND WEATHER
+  // RETRIEVE COMMUTES FROM FIRESTORE
   // ==========================================
 
-  // Reload data whenever the Home screen becomes active
-  // or the user presses the refresh button.
+  // Reload commute information whenever Home
+  // becomes active or the refresh button is pressed.
   useFocusEffect(
     useCallback(() => {
       let active = true;
 
       setNow(new Date());
 
-      // Retrieve saved commutes from Firestore.
       async function loadCommutes() {
         setLoading(true);
         setError("");
 
+        // Check whether the user is authenticated.
         if (!uid) {
           if (active) {
             setError("Please sign in to view your commutes.");
+
             setCommutes([]);
             setLoading(false);
           }
@@ -279,55 +472,39 @@ export default function HomeScreen({ navigation, color }) {
         }
 
         try {
+          // Retrieve the authenticated user's
+          // saved commute documents.
           const snapshot = await getDocs(
             collection(db, "users", uid, "commutes"),
           );
 
+          // Convert the Firestore documents
+          // into a JavaScript array.
           const list = snapshot.docs.map((item) => ({
             id: item.id,
             ...item.data(),
           }));
 
-          if (active) setCommutes(list);
+          if (active) {
+            setCommutes(list);
+          }
         } catch (err) {
           console.log("Home commutes failed:", err);
 
-          if (active) setError("Could not load commutes: " + err.message);
-        } finally {
-          if (active) setLoading(false);
-        }
-      }
-
-      // Retrieve weather information from Open-Meteo.
-      async function loadWeather() {
-        setWeatherLoading(true);
-        setWeatherError("");
-
-        try {
-          const response = await fetch(WEATHER_URL);
-
-          if (!response.ok)
-            throw new Error("Weather server returned " + response.status);
-
-          const data = await response.json();
-
-          if (!data.current) throw new Error("Weather data is missing");
-
-          if (active) setWeather(data.current);
-        } catch (err) {
-          console.log("Weather request failed:", err);
-
           if (active) {
-            setWeather(null);
-            setWeatherError("Could not load weather. Check your connection.");
+            setError("Could not load commutes: " + err.message);
           }
         } finally {
-          if (active) setWeatherLoading(false);
+          if (active) {
+            setLoading(false);
+          }
         }
       }
 
+      // Retrieve commute data first.
+      // Weather will be retrieved separately
+      // after the next commute is determined.
       loadCommutes();
-      loadWeather();
 
       // Update the current time every minute.
       const timer = setInterval(() => setNow(new Date()), 60000);
@@ -341,12 +518,211 @@ export default function HomeScreen({ navigation, color }) {
   );
 
   // ==========================================
+  // CALCULATE UPCOMING COMMUTES
+  // ==========================================
+
+  // Calculate the next departure for every saved commute.
+  const upcoming = useMemo(() => {
+    return (
+      commutes
+
+        // Add the calculated next departure.
+        .map((commute) => ({
+          ...commute,
+
+          nextDeparture: getNextDeparture(commute, now),
+        }))
+
+        // Remove commutes without a valid departure.
+        .filter((commute) => commute.nextDeparture !== null)
+
+        // Sort from earliest to latest.
+        .sort((a, b) => a.nextDeparture - b.nextDeparture)
+    );
+  }, [commutes, now]);
+
+  // The first item is the next planned commute.
+  const next = upcoming[0];
+
+  // ==========================================
+  // RETRIEVE DESTINATION COORDINATES
+  // ==========================================
+
+  // Check whether the next commute contains
+  // geographic coordinates saved by ScheduleScreen.
+  const hasDestination =
+    !loading &&
+    !error &&
+    !!next &&
+    validCoordinates(next.destinationLatitude, next.destinationLongitude);
+
+  // Retrieve the destination coordinates.
+  const latitude = hasDestination ? next.destinationLatitude : null;
+
+  const longitude = hasDestination ? next.destinationLongitude : null;
+
+  // Find the nearest hourly forecast
+  // to the planned departure time.
+  const forecastTime = hasDestination
+    ? getForecastTimestamp(next.nextDeparture)
+    : null;
+
+  // ==========================================
+  // WEATHER REQUEST IDENTIFICATION
+  // ==========================================
+
+  // Create a unique key using the user,
+  // destination coordinates, forecast time,
+  // and manual refresh number.
+  //
+  // If any of these values change,
+  // a new weather request will be made.
+  const weatherKey = JSON.stringify([
+    uid,
+    latitude,
+    longitude,
+    forecastTime,
+    refreshNumber,
+  ]);
+
+  // ==========================================
+  // RETRIEVE DESTINATION WEATHER
+  // ==========================================
+
+  useFocusEffect(
+    useCallback(() => {
+      // Wait until Firestore finishes loading.
+      // This prevents requesting weather
+      // for the wrong destination.
+      if (loading) return;
+
+      let active = true;
+
+      async function loadWeather() {
+        // Start the weather loading state.
+        setWeatherResult({
+          key: weatherKey,
+          status: "loading",
+          data: null,
+          error: "",
+        });
+
+        try {
+          // If a destination is linked, retrieve
+          // its hourly weather forecast.
+          //
+          // Otherwise, retrieve current Vancouver
+          // weather using the original API URL.
+          const url =
+            forecastTime !== null
+              ? getForecastUrl(latitude, longitude)
+              : WEATHER_URL;
+
+          // ======================================
+          // FETCH WEATHER DATA
+          // ======================================
+
+          // Send an HTTP request to Open-Meteo.
+          const response = await fetch(url);
+
+          // Check whether the request succeeded.
+          if (!response.ok) {
+            throw new Error("Weather server returned " + response.status);
+          }
+
+          // Convert the JSON response into
+          // a JavaScript object.
+          const data = await response.json();
+
+          // ======================================
+          // PROCESS WEATHER DATA
+          // ======================================
+
+          // Hourly forecasts are returned as arrays.
+          // Current weather is returned as an object.
+          //
+          // Select the correct format depending
+          // on the requested weather information.
+          const result =
+            forecastTime !== null
+              ? readHourlyForecast(data, forecastTime)
+              : data.current;
+
+          // Make sure the weather information exists.
+          if (!result || !Number.isFinite(result.temperature_2m)) {
+            throw new Error("Weather data is missing");
+          }
+
+          // ======================================
+          // UPDATE WEATHER STATE
+          // ======================================
+
+          // Store the retrieved weather information.
+          // React will re-render the weather card.
+          if (active) {
+            setWeatherResult({
+              key: weatherKey,
+              status: "ready",
+              data: result,
+              error: "",
+            });
+          }
+        } catch (err) {
+          console.log("Weather request failed:", err);
+
+          if (active) {
+            setWeatherResult({
+              key: weatherKey,
+              status: "error",
+              data: null,
+
+              error:
+                "Could not load weather. Check your connection and try again.",
+            });
+          }
+        }
+      }
+
+      loadWeather();
+
+      // Ignore an old response if the user
+      // leaves Home or changes the commute.
+      return () => {
+        active = false;
+      };
+    }, [loading, weatherKey, latitude, longitude, forecastTime]),
+  );
+
+  // ==========================================
+  // PREPARE WEATHER INFORMATION FOR THE UI
+  // ==========================================
+
+  // Only display information that belongs
+  // to the current weather request.
+  const weatherLoading =
+    loading ||
+    weatherResult.key !== weatherKey ||
+    weatherResult.status === "loading";
+
+  const weather = !weatherLoading ? weatherResult.data : null;
+
+  const weatherError = !weatherLoading ? weatherResult.error : "";
+
+  const showWeather = Boolean(weather && !weatherLoading && !weatherError);
+
+  const weatherDisplay = getWeatherDisplay(weather?.weather_code);
+
+  // ==========================================
   // WEATHER ICON ANIMATION
   // ==========================================
 
   useFocusEffect(
     useCallback(() => {
-      if (!showWeather || hasShownWeatherIcon.current) return;
+      // Only animate the first time
+      // weather information appears.
+      if (!showWeather || hasShownWeatherIcon.current) {
+        return;
+      }
 
       hasShownWeatherIcon.current = true;
 
@@ -367,54 +743,53 @@ export default function HomeScreen({ navigation, color }) {
             useNativeDriver: true,
           }),
         ]),
-        { iterations: 3 },
+        {
+          iterations: 3,
+        },
       );
 
-      // Respect the user's reduced-motion preference.
+      // Respect the user's accessibility settings.
       AccessibilityInfo.isReduceMotionEnabled()
         .then((reduceMotion) => {
-          if (active && !reduceMotion) animation.start();
+          if (active && !reduceMotion) {
+            animation.start();
+          }
         })
         .catch(() => {});
 
+      // Stop the animation when leaving Home.
       return () => {
         active = false;
+
         animation.stop();
+
         weatherIconOffset.setValue(0);
       };
     }, [showWeather, weatherIconOffset]),
   );
 
   // ==========================================
-  // CALCULATE UPCOMING COMMUTES
+  // PERSONALIZED GREETING
   // ==========================================
 
-  const upcoming = useMemo(() => {
-    return commutes
-      .map((commute) => ({
-        ...commute,
-        nextDeparture: getNextDeparture(commute, now),
-      }))
-      .filter((commute) => commute.nextDeparture !== null)
-      .sort((a, b) => a.nextDeparture - b.nextDeparture);
-  }, [commutes, now]);
-
-  const next = upcoming[0];
-
-  // Personalized greeting.
   const hour = now.getHours();
 
   const greeting =
     hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 
-  // Retrieve the active theme.
+  // ==========================================
+  // ACTIVE COLOUR THEME
+  // ==========================================
+
   const palette = homePalettes[color] ?? homePalettes[themes.red];
 
   const { primary: accent, dark, tint } = palette;
 
-  // Exclude the next commute because it already has a card.
+  // Exclude the first commute because
+  // it already has its own card.
   const moreCommutes = upcoming.slice(1, 4);
 
+  // Refresh both Firestore and weather information.
   function refresh() {
     setRefreshNumber((value) => value + 1);
   }
@@ -438,9 +813,10 @@ export default function HomeScreen({ navigation, color }) {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Refresh weather and commutes"
-          onPress={() => setRefreshNumber((value) => value + 1)}
+          onPress={refresh}
           style={({ pressed }) => [
             styles.refreshButton,
+
             {
               backgroundColor: accent + "14",
               opacity: pressed ? 0.65 : 1,
@@ -453,7 +829,10 @@ export default function HomeScreen({ navigation, color }) {
 
       {/* MAIN DASHBOARD CONTENT */}
       <View style={styles.dashboard}>
-        {/* NEXT PLANNED COMMUTE */}
+        {/* =====================================
+            NEXT PLANNED COMMUTE
+        ===================================== */}
+
         <View style={[styles.heroCard, { backgroundColor: accent }]}>
           <View style={styles.heroHeader}>
             <View style={styles.heroLabelRow}>
@@ -474,8 +853,12 @@ export default function HomeScreen({ navigation, color }) {
           </View>
 
           {loading ? (
+            /* Loading commute information */
+
             <ActivityIndicator color="white" style={styles.heroLoading} />
           ) : error ? (
+            /* Commute loading error */
+
             <View style={styles.heroBody}>
               <Text style={styles.heroMessage}>
                 Couldn't load your commutes.
@@ -492,6 +875,8 @@ export default function HomeScreen({ navigation, color }) {
               </Pressable>
             </View>
           ) : next ? (
+            /* Display the next planned commute */
+
             <View style={styles.heroBody}>
               <Text style={styles.heroTime}>{next.time}</Text>
 
@@ -510,6 +895,8 @@ export default function HomeScreen({ navigation, color }) {
               </Text>
             </View>
           ) : (
+            /* No saved commutes */
+
             <View style={styles.heroBody}>
               <Text style={styles.heroMessage}>Ready for your next trip?</Text>
 
@@ -534,21 +921,50 @@ export default function HomeScreen({ navigation, color }) {
           )}
         </View>
 
-        {/* WEATHER CARD */}
+        {/* =====================================
+            DESTINATION WEATHER CARD
+        ===================================== */}
+
         <View style={styles.card}>
+          {/* Weather card header */}
+
           <View style={styles.sectionHeader}>
             <View style={styles.sectionHeading}>
               <Text accessibilityRole="header" style={styles.sectionTitle}>
-                Vancouver weather
+                {loading
+                  ? "Weather"
+                  : hasDestination
+                    ? "Destination weather"
+                    : "Vancouver weather"}
               </Text>
 
-              <Text style={styles.smallText}>Current conditions</Text>
+              {/* Display destination and forecast time */}
+
+              {!loading && hasDestination ? (
+                <>
+                  <Text style={[styles.destinationName, { color: dark }]}>
+                    {next.destination}
+                  </Text>
+
+                  <Text style={styles.smallText}>
+                    {forecastLabel(forecastTime, now)}
+                  </Text>
+                </>
+              ) : !loading ? (
+                <Text style={styles.smallText}>Current conditions</Text>
+              ) : null}
             </View>
+
+            <Ionicons name="location-outline" size={20} color={accent} />
           </View>
 
           {weatherLoading ? (
+            /* Weather loading state */
+
             <ActivityIndicator color={accent} style={styles.weatherLoading} />
           ) : weatherError ? (
+            /* Weather error state */
+
             <View style={styles.weatherLoading}>
               <Text style={styles.errorText}>{weatherError}</Text>
 
@@ -563,8 +979,11 @@ export default function HomeScreen({ navigation, color }) {
               </Pressable>
             </View>
           ) : weather ? (
+            /* Display retrieved weather information */
+
             <>
-              {/* Temperature and animated weather icon */}
+              {/* Temperature and weather icon */}
+
               <View style={styles.weatherSummary}>
                 <View style={styles.weatherDetails}>
                   <Text style={styles.temperature}>
@@ -573,6 +992,8 @@ export default function HomeScreen({ navigation, color }) {
 
                   <Text style={styles.condition}>{weatherDisplay.label}</Text>
                 </View>
+
+                {/* Animated weather icon */}
 
                 <View
                   style={[styles.weatherIconBubble, { backgroundColor: tint }]}
@@ -597,14 +1018,36 @@ export default function HomeScreen({ navigation, color }) {
                 </View>
               </View>
 
-              {/* Additional weather information */}
+              {/* =================================
+                  ADDITIONAL WEATHER INFORMATION
+              ================================= */}
+
               <View style={styles.metricsRow}>
+                {/* Apparent temperature */}
+
                 <WeatherMetric
                   label="Feels like"
                   value={formatWeatherValue(weather.apparent_temperature, "°C")}
                   icon="thermometer-outline"
                   accent={accent}
                 />
+
+                {/* Precipitation probability is
+                    available in the hourly forecast */}
+
+                {hasDestination && (
+                  <WeatherMetric
+                    label="Precip. chance"
+                    value={formatWeatherValue(
+                      weather.precipitation_probability,
+                      "%",
+                    )}
+                    icon="water-outline"
+                    accent={accent}
+                  />
+                )}
+
+                {/* Wind speed */}
 
                 <WeatherMetric
                   label="Wind"
@@ -614,7 +1057,10 @@ export default function HomeScreen({ navigation, color }) {
                 />
               </View>
 
-              {/* Weather-based travel advice */}
+              {/* =================================
+                  WEATHER-BASED TRAVEL TIP
+              ================================= */}
+
               <View style={[styles.weatherTip, { backgroundColor: tint }]}>
                 <Ionicons
                   name={
@@ -631,20 +1077,52 @@ export default function HomeScreen({ navigation, color }) {
                     Travel tip
                   </Text>
 
-                  <Text style={styles.tipText}>
-                    {weatherAdvice(weather.weather_code)}
-                  </Text>
+                  <Text style={styles.tipText}>{weatherAdvice(weather)}</Text>
                 </View>
               </View>
             </>
           ) : (
+            /* Weather unavailable */
+
             <Text style={styles.emptyText}>Weather is unavailable.</Text>
           )}
 
-          <Text style={styles.source}>Weather by Open-Meteo</Text>
+          {/* Encourage users to link destinations
+              for older text-only commute records */}
+
+          {!loading && !error && next && !hasDestination && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => navigation.navigate("Schedule")}
+              style={styles.retryButton}
+            >
+              <Text style={[styles.linkText, { color: dark }]}>
+                Link your destination in Schedule for a local forecast.
+              </Text>
+            </Pressable>
+          )}
+
+          {/* Explain fallback if Firestore fails */}
+
+          {!loading && error && (
+            <Text style={styles.smallText}>
+              Commutes unavailable. Showing current Vancouver weather.
+            </Text>
+          )}
+
+          {/* Weather data attribution */}
+
+          <Text style={styles.source}>
+            {hasDestination
+              ? "Forecast by Open-Meteo"
+              : "Weather by Open-Meteo"}
+          </Text>
         </View>
 
-        {/* QUICK NAVIGATION BUTTONS */}
+        {/* =====================================
+            QUICK NAVIGATION BUTTONS
+        ===================================== */}
+
         <View style={styles.quickActions}>
           <QuickAction
             title="Nearby stops"
@@ -663,7 +1141,10 @@ export default function HomeScreen({ navigation, color }) {
           />
         </View>
 
-        {/* UPCOMING COMMUTES SECTION HEADER */}
+        {/* =====================================
+            UPCOMING COMMUTES SECTION HEADER
+        ===================================== */}
+
         <View style={styles.sectionHeader}>
           <View style={styles.sectionHeading}>
             <Text accessibilityRole="header" style={styles.sectionTitle}>
@@ -689,21 +1170,32 @@ export default function HomeScreen({ navigation, color }) {
           </Pressable>
         </View>
 
-        {/* UPCOMING COMMUTES LIST */}
+        {/* =====================================
+            UPCOMING COMMUTES LIST
+        ===================================== */}
+
         <View style={styles.listCard}>
           {loading ? (
+            /* Loading state */
+
             <ActivityIndicator color={accent} style={styles.listLoading} />
           ) : error ? (
+            /* Error state */
+
             <Text style={styles.emptyText}>
               Saved commutes are unavailable.
             </Text>
           ) : moreCommutes.length === 0 ? (
+            /* Empty state */
+
             <Text style={styles.emptyText}>
               {next
                 ? "No other upcoming commutes."
                 : "Your regular commutes will appear here."}
             </Text>
           ) : (
+            /* Display the additional commutes */
+
             moreCommutes.map((commute, index) => (
               <View
                 key={commute.id}
@@ -940,8 +1432,14 @@ const styles = StyleSheet.create({
   },
 
   // ==========================================
-  // WEATHER CARD
+  // DESTINATION WEATHER
   // ==========================================
+
+  destinationName: {
+    fontSize: 15,
+    fontWeight: "700",
+    marginTop: 4,
+  },
 
   weatherSummary: {
     flexDirection: "row",
@@ -980,25 +1478,26 @@ const styles = StyleSheet.create({
     paddingVertical: 20,
   },
 
+  // ==========================================
+  // WEATHER MEASUREMENTS
+  // ==========================================
+
   metricsRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
+    gap: 6,
   },
 
   metric: {
-    flexGrow: 1,
-    flexBasis: 112,
+    flex: 1,
+    minWidth: 0,
     backgroundColor: "#F2F2F2",
     borderRadius: 11,
     padding: 9,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
+    gap: 5,
   },
 
   metricDetails: {
-    flex: 1,
+    minWidth: 0,
   },
 
   metricLabel: {
