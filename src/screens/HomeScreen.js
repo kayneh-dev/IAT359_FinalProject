@@ -1,6 +1,16 @@
-import { useCallback, useMemo, useState } from "react";
-import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View,} from "react-native";
+import { useCallback, useMemo, useRef, useState } from "react";
+import {
+  AccessibilityInfo,
+  ActivityIndicator,
+  Animated,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { collection, getDocs } from "firebase/firestore";
 import { db, firebase_auth } from "../firebaseConfig";
 
@@ -11,22 +21,32 @@ const WEATHER_URL =
   "&current=temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m" +
   "&timezone=America%2FVancouver";
 
-function weatherDescription(code) {
-  if (code === 0) return "Clear sky";
-  if (code >= 1 && code <= 3) return "Partly cloudy";
-  if (code === 45 || code === 48) return "Foggy";
-  if (code >= 51 && code <= 67) return "Rain or drizzle";
-  if (code >= 71 && code <= 77) return "Snow";
-  if (code >= 80 && code <= 82) return "Rain showers";
-  if (code >= 95) return "Thunderstorm";
-  return "Conditions unavailable";
+function getWeatherDisplay(code) {
+  // Use the same Open-Meteo code for the label and the icon.
+  if (code === 0) return { label: "Clear sky", icon: "sunny-outline" };
+  if (code === 1 || code === 2)
+    return { label: "Partly cloudy", icon: "partly-sunny-outline" };
+  if (code === 3) return { label: "Overcast", icon: "cloud-outline" };
+  if (code === 45 || code === 48)
+    return { label: "Foggy", icon: "reorder-three-outline" };
+  if (code >= 51 && code <= 67)
+    return { label: "Rain or drizzle", icon: "rainy-outline" };
+  if (code >= 71 && code <= 77) return { label: "Snow", icon: "snow-outline" };
+  if (code >= 80 && code <= 82)
+    return { label: "Rain showers", icon: "rainy-outline" };
+  if (code === 85 || code === 86)
+    return { label: "Snow showers", icon: "snow-outline" };
+  if (code >= 95)
+    return { label: "Thunderstorm", icon: "thunderstorm-outline" };
+  return { label: "Conditions unavailable", icon: "help-circle-outline" };
 }
 
 function weatherAdvice(code) {
   if (code >= 51 && code <= 67) return "Consider bringing an umbrella.";
   if (code >= 80 && code <= 82)
     return "Rain showers are possible. Bring a jacket.";
-  if (code >= 71 && code <= 77) return "Allow extra time for winter weather.";
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86)
+    return "Allow extra time for winter weather.";
   if (code === 45 || code === 48) return "Be careful around traffic in fog.";
   return "Check the forecast before heading out.";
 }
@@ -83,6 +103,10 @@ export default function HomeScreen({ navigation, color }) {
   const [weatherError, setWeatherError] = useState("");
   const [now, setNow] = useState(new Date());
   const [refreshNumber, setRefreshNumber] = useState(0);
+  const [weatherIconOffset] = useState(() => new Animated.Value(0));
+  const hasShownWeatherIcon = useRef(false);
+  const showWeather = Boolean(weather && !weatherLoading && !weatherError);
+  const weatherDisplay = getWeatherDisplay(weather?.weather_code);
 
   // Reload when the Home tab becomes focused, or Refresh is pressed.
   useFocusEffect(
@@ -147,6 +171,43 @@ export default function HomeScreen({ navigation, color }) {
         clearInterval(timer);
       };
     }, [uid, refreshNumber]),
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!showWeather || hasShownWeatherIcon.current) return;
+      hasShownWeatherIcon.current = true;
+      let active = true;
+
+      // Three one-second rises and falls, played only the first time weather appears.
+      const animation = Animated.loop(
+        Animated.sequence([
+          Animated.timing(weatherIconOffset, {
+            toValue: -5,
+            duration: 500,
+            useNativeDriver: true,
+          }),
+          Animated.timing(weatherIconOffset, {
+            toValue: 0,
+            duration: 500,
+            useNativeDriver: true,
+          }),
+        ]),
+        { iterations: 3 },
+      );
+
+      AccessibilityInfo.isReduceMotionEnabled()
+        .then((reduceMotion) => {
+          if (active && !reduceMotion) animation.start();
+        })
+        .catch(() => {}); // Keep the icon still if the motion preference is unavailable.
+
+      return () => {
+        active = false;
+        animation.stop();
+        weatherIconOffset.setValue(0);
+      };
+    }, [showWeather, weatherIconOffset]),
   );
 
   const upcoming = useMemo(() => {
@@ -220,12 +281,19 @@ export default function HomeScreen({ navigation, color }) {
           <Text style={styles.errorText}>{weatherError}</Text>
         ) : weather ? (
           <>
-            <Text style={styles.bigTime}>
-              {Math.round(weather.temperature_2m)}°C
-            </Text>
-            <Text style={styles.route}>
-              {weatherDescription(weather.weather_code)}
-            </Text>
+            <View style={styles.weatherSummary}>
+              <Text style={styles.bigTime}>
+                {Math.round(weather.temperature_2m)}°C
+              </Text>
+              <Animated.View
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+                style={{ transform: [{ translateY: weatherIconOffset }] }}
+              >
+                <Ionicons name={weatherDisplay.icon} size={36} color={color} />
+              </Animated.View>
+            </View>
+            <Text style={styles.route}>{weatherDisplay.label}</Text>
             <Text style={styles.muted}>
               Feels like {Math.round(weather.apparent_temperature)}°C
               {"  ·  "}Wind {Math.round(weather.wind_speed_10m)} km/h
@@ -304,6 +372,7 @@ const styles = StyleSheet.create({
   highlightName: { fontSize: 19, fontWeight: "bold" },
   route: { fontSize: 15, marginTop: 7, color: "black" },
   bigTime: { fontSize: 34, fontWeight: "bold", marginTop: 10, marginBottom: 6 },
+  weatherSummary: { flexDirection: "row", alignItems: "center", gap: 12 },
   muted: { color: "grey", marginTop: 4 },
   note: { fontSize: 12, color: "grey", marginTop: 11 },
   source: { fontSize: 11, color: "grey", marginTop: 14 },
