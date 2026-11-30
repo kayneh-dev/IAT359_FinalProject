@@ -13,6 +13,7 @@ export default function SignInScreen({ color }) {
   const [confirm, setConfirm] = useState("");
   const auth = firebase_auth;
 
+  // new account (firebase) + name
   async function handleSignUp() {
     if (password.length < 8) {
       alert("Password must be at least 8 characters.");
@@ -31,6 +32,7 @@ export default function SignInScreen({ color }) {
     }
   }
 
+  // login (firebase)
   async function handleSignIn() {
     try {
       await signInWithEmailAndPassword(auth, email, password);

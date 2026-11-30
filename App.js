@@ -1,4 +1,8 @@
-import { DarkTheme, DefaultTheme, NavigationContainer } from "@react-navigation/native";
+import {
+  DarkTheme,
+  DefaultTheme,
+  NavigationContainer,
+} from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { onAuthStateChanged } from "firebase/auth";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -35,18 +39,21 @@ export default function App() {
     () => ({ ...getAppPalette(themeKey, powerSaving), systemLowPower }),
     [themeKey, powerSaving, systemLowPower],
   );
-  const navigationTheme = useMemo(() => ({
-    ...(powerSaving ? DarkTheme : DefaultTheme),
-    colors: {
-      ...(powerSaving ? DarkTheme : DefaultTheme).colors,
-      primary: palette.accent,
-      background: palette.background,
-      card: palette.surface,
-      text: palette.text,
-      border: palette.border,
-      notification: palette.danger,
-    },
-  }), [palette, powerSaving]);
+  const navigationTheme = useMemo(
+    () => ({
+      ...(powerSaving ? DarkTheme : DefaultTheme),
+      colors: {
+        ...(powerSaving ? DarkTheme : DefaultTheme).colors,
+        primary: palette.accent,
+        background: palette.background,
+        card: palette.surface,
+        text: palette.text,
+        border: palette.border,
+        notification: palette.danger,
+      },
+    }),
+    [palette, powerSaving],
+  );
 
   // Detect the phone's Low Power Mode at launch, when it changes, and when
   // returning from the phone's Settings / Control Center.
@@ -124,24 +131,31 @@ export default function App() {
     Promise.all([loadTheme, loadPreferences]).then(() => {
       if (active) setPreferencesReady(true);
     });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, []);
 
   function changeTheme(key) {
     if (!Object.hasOwn(themes, key)) return;
     setThemeKey(key);
-    AsyncStorage.setItem("themeKey", key)
-      .catch((e) => console.log("Failed to save theme", e));
+    AsyncStorage.setItem("themeKey", key).catch((e) =>
+      console.log("Failed to save theme", e),
+    );
   }
 
   function changePreference(name, value) {
     // The ref prevents rapid changes from overwriting another preference.
     if (!Object.hasOwn(defaultPreferences, name)) return;
-    const updated = normalizePreferences({ ...preferencesRef.current, [name]: value });
+    const updated = normalizePreferences({
+      ...preferencesRef.current,
+      [name]: value,
+    });
     preferencesRef.current = updated;
     setPreferences(updated);
-    AsyncStorage.setItem("preferences", JSON.stringify(updated))
-      .catch((e) => console.log("Failed to save preferences", e));
+    AsyncStorage.setItem("preferences", JSON.stringify(updated)).catch((e) =>
+      console.log("Failed to save preferences", e),
+    );
   }
 
   useEffect(() => {
@@ -151,9 +165,19 @@ export default function App() {
 
   if (!preferencesReady || !powerReady) {
     return (
-      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: palette.background }}>
+      <View
+        style={{
+          flex: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: palette.background,
+        }}
+      >
         <StatusBar style={powerSaving ? "light" : "dark"} />
-        <ActivityIndicator color={palette.accent} accessibilityLabel="Loading preferences" />
+        <ActivityIndicator
+          color={palette.accent}
+          accessibilityLabel="Loading preferences"
+        />
       </View>
     );
   }
@@ -163,37 +187,34 @@ export default function App() {
     <AppThemeContext.Provider value={palette}>
       <StatusBar style={powerSaving ? "light" : "dark"} />
       <NavigationContainer theme={navigationTheme}>
-        <Stack.Navigator screenOptions={{
-        contentStyle: { backgroundColor: palette.background },
-        animation: powerSaving ? "none" : "default",
-      }}>
-        {user ? (
-          <>
-          <Stack.Screen
-            name="Main"
-            options={{ headerShown: false }}
-          >
-            {() => (<MainTabs
-                themeKey={themeKey}
-                color={color}
-                setThemeKey={changeTheme}
-                preferences={preferences}
-                changePreference={changePreference}
-              />
-            )}
-          </Stack.Screen>
-          <Stack.Screen name="EditName" options={{ headerShown: false }}>
-            {(props) => <EditNameScreen {...props} color={color} />}
-          </Stack.Screen>
-          </>
-        ) : (
-          <Stack.Screen
-            name="SignIn"
-            options={{ headerShown: false }}
-          >
-            {() => <SignInScreen color={color} />}
-          </Stack.Screen>
-        )}
+        <Stack.Navigator
+          screenOptions={{
+            contentStyle: { backgroundColor: palette.background },
+            animation: powerSaving ? "none" : "default",
+          }}
+        >
+          {user ? (
+            <>
+              <Stack.Screen name="Main" options={{ headerShown: false }}>
+                {() => (
+                  <MainTabs
+                    themeKey={themeKey}
+                    color={color}
+                    setThemeKey={changeTheme}
+                    preferences={preferences}
+                    changePreference={changePreference}
+                  />
+                )}
+              </Stack.Screen>
+              <Stack.Screen name="EditName" options={{ headerShown: false }}>
+                {(props) => <EditNameScreen {...props} color={color} />}
+              </Stack.Screen>
+            </>
+          ) : (
+            <Stack.Screen name="SignIn" options={{ headerShown: false }}>
+              {() => <SignInScreen color={color} />}
+            </Stack.Screen>
+          )}
         </Stack.Navigator>
       </NavigationContainer>
     </AppThemeContext.Provider>

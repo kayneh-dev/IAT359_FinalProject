@@ -31,7 +31,6 @@ import { useSavedStops, saveFavourite, removeFavourite } from "../savedStops";
 // THEME COLOURS AND HELPER FUNCTIONS
 // ==========================================
 
-
 // Default map area when the user's GPS is unavailable.
 // This is a map centre, not the user's actual location.
 const defaultRegion = {
@@ -553,7 +552,8 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
             </Text>
             {conservePower && (
               <Text style={styles.smallText}>
-                {palette.powerSaving ? "Power saving mode" : "Low battery"} · slower live updates
+                {palette.powerSaving ? "Power saving mode" : "Low battery"} ·
+                slower live updates
               </Text>
             )}
           </View>
@@ -621,7 +621,11 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
                 style={styles.iconButton}
                 onPress={() => setSelectedStop(null)}
               >
-                <Ionicons name="close-outline" size={25} color={palette.muted} />
+                <Ionicons
+                  name="close-outline"
+                  size={25}
+                  color={palette.muted}
+                />
               </Pressable>
             </View>
 
@@ -691,7 +695,12 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
                 freshArrivals &&
                 !currentArrivals.error && (
                   <Text style={styles.smallText}>
-                    Last checked: {formatTimestamp(currentArrivals.now, preferences.timeFormat, true)}
+                    Last checked:{" "}
+                    {formatTimestamp(
+                      currentArrivals.now,
+                      preferences.timeFormat,
+                      true,
+                    )}
                   </Text>
                 )}
 
@@ -908,7 +917,11 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
                     #{stop.ref} · {Math.round(stop.distance)} m · {stop.routes}
                   </Text>
                 </View>
-                <Ionicons name="chevron-forward" size={16} color={palette.muted} />
+                <Ionicons
+                  name="chevron-forward"
+                  size={16}
+                  color={palette.muted}
+                />
               </Pressable>
             ))}
             <Pressable
@@ -961,7 +974,11 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
                   onPress={closeSaveForm}
                   style={styles.iconButton}
                 >
-                  <Ionicons name="close-outline" size={25} color={palette.muted} />
+                  <Ionicons
+                    name="close-outline"
+                    size={25}
+                    color={palette.muted}
+                  />
                 </Pressable>
               </View>
               <View style={[styles.formStop, { backgroundColor: tint }]}>
@@ -1166,7 +1183,12 @@ function createStyles(palette) {
       fontWeight: "700",
       fontVariant: ["tabular-nums"],
     },
-    attribution: { color: palette.muted, fontSize: 10, lineHeight: 13, marginTop: 8 },
+    attribution: {
+      color: palette.muted,
+      fontSize: 10,
+      lineHeight: 13,
+      marginTop: 8,
+    },
 
     // Saved stop cards and nearby stops
     favouriteCard: {
@@ -1200,7 +1222,12 @@ function createStyles(palette) {
       gap: 5,
       marginTop: 12,
     },
-    actions: { flexDirection: "row", alignItems: "center", gap: 7, marginTop: 5 },
+    actions: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 7,
+      marginTop: 5,
+    },
     actionButton: {
       flex: 1,
       minHeight: 44,
@@ -1285,6 +1312,11 @@ function createStyles(palette) {
       paddingHorizontal: 1,
     },
     busIcon: { fontSize: 11, lineHeight: 13 },
-    busText: { color: palette.text, fontSize: 7, fontWeight: "bold", lineHeight: 8 },
+    busText: {
+      color: palette.text,
+      fontSize: 7,
+      fontWeight: "bold",
+      lineHeight: 8,
+    },
   });
 }
