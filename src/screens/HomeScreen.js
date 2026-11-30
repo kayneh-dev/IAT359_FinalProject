@@ -544,8 +544,6 @@ export default function HomeScreen({ navigation, color }) {
 
               <Text style={styles.smallText}>Current conditions</Text>
             </View>
-
-            <Ionicons name="location-outline" size={20} color={accent} />
           </View>
 
           {weatherLoading ? (
