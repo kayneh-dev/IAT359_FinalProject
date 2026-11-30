@@ -21,11 +21,6 @@ export async function fetchTranslinkFeed(endpoint, signal) {
   return FeedMessage.decode(new Uint8Array(await response.arrayBuffer()));
 }
 
-export function getTranslinkStopId(stopNumber) {
-  const code = String(stopNumber ?? "").trim();
-  return Object.hasOwn(lookups.stopIds, code) ? lookups.stopIds[code] : null;
-}
-
 export function getUpcomingArrivals(feed, stopId, now = Date.now()) {
   const arrivals = [];
   for (const { id, isDeleted, tripUpdate } of feed.entity) {
