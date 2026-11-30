@@ -28,11 +28,13 @@ export default function App() {
   }
 
   useEffect(() => {
+    // login check (null = logged out)
     onAuthStateChanged(firebase_auth, (user) => {console.log("user", user);
     setUser(user);
     });
   }, []);
 
+  // logged in -> tabs, else sign in
   return (
     <NavigationContainer>
       <Stack.Navigator initialRouteName="SignIn">

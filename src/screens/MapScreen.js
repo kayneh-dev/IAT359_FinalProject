@@ -9,16 +9,20 @@ import GtfsRealtimeBindings from "gtfs-realtime-bindings";
 import { routeNames } from "../translinkRoutes";
 
 export default function MapScreen({ color }) {
+  // map stuff
   const [currentLocation, setCurrentLocation] = useState(null);
   const [stops, setStops] = useState([]);
   const [selectedStop, setSelectedStop] = useState(null);
   const [favourites, setFavourites] = useState([]);
   const [region, setRegion] = useState(null);
   const [buses, setBuses] = useState([]);
+  // battery (0~1), testLow = long press test for demo
   const [batteryLevel,setBatteryLevel] = useState(1);
   const [testLow,setTestLow] = useState(false);
+  // 20% or less or test on -> low
   const isBatteryLow = testLow || batteryLevel <= 0.2;
 
+  // location permission -> my position -> stops, buses
   async function updateLocation() {
     const { status } = await Location.requestForegroundPermissionsAsync();
 
@@ -36,12 +40,14 @@ export default function MapScreen({ color }) {
     updateBuses(location.coords.latitude, location.coords.longitude);
   }
 
+  // bus stops in 500m (overpass api)
   async function updateStops(lat, lng) {
     const query = `[out:json];node["highway"="bus_stop"](around:500,${lat},${lng});out;`;
     const url = "https://overpass-api.de/api/interpreter?data=" + encodeURIComponent(query);
 
     try {
       const response = await fetch( url, { headers: { "User-Agent": "CommuteCast-student-app" }} );
+      // overpass busy sometimes
       if(!response.ok){
         alert("Bus stop server is busy, try again");
         return;
@@ -55,14 +61,17 @@ export default function MapScreen({ color }) {
     }
   }
 
+  // translink live buses, only near me
   async function updateBuses(lat, lng){
     try {
       const response = await fetch("https://gtfsapi.translink.ca/v3/gtfsposition?apikey=" + process.env.EXPO_PUBLIC_TRANSLINK_KEY);
       const buffer = await response.arrayBuffer();
+      // protobuf -> decode
       const feed = GtfsRealtimeBindings.transit_realtime.FeedMessage.decode(new Uint8Array(buffer));
       const list = [];
       feed.entity.forEach((e) => {
         if(Math.abs(e.vehicle.position.latitude - lat) < 0.01 && Math.abs(e.vehicle.position.longitude - lng) < 0.015){
+          // route id -> bus number
           list.push({ label: e.vehicle.vehicle.label, route: routeNames[e.vehicle.trip.routeId] || e.vehicle.trip.routeId,
             lat: e.vehicle.position.latitude, lng: e.vehicle.position.longitude });
         }
@@ -74,6 +83,7 @@ export default function MapScreen({ color }) {
     }
   }
 
+  // save stop to firestore (skip if already saved)
   async function saveFavourite() {
     if(favourites.filter((fav) => fav.lat === selectedStop.lat
       && fav.lng === selectedStop.lon).length > 0){
@@ -92,6 +102,7 @@ export default function MapScreen({ color }) {
     }
   }
 
+  // load saved stops
   async function updateFavourites() {
     try {
       const querySnapshot = await getDocs(collection(db, "favourites"));
@@ -103,10 +114,12 @@ export default function MapScreen({ color }) {
     }
   }
 
+  // go to saved stop
   function moveToFavourite(fav){
     setRegion({ latitude: fav.lat, longitude: fav.lng, latitudeDelta: 0.005, longitudeDelta: 0.005 });
   }
 
+  // delete saved stop
   async function deleteFavourite(id){
     try {
       await deleteDoc(doc(db, "favourites", id));
@@ -123,6 +136,7 @@ export default function MapScreen({ color }) {
   } , [] );
 
   useEffect(() => {
+    // battery once + listener. -1 on simulator -> 1
     async function getBattery(){
       const level = await Battery.getBatteryLevelAsync();
       if(level < 0){
@@ -135,6 +149,7 @@ export default function MapScreen({ color }) {
     const subscription = Battery.addBatteryLevelListener((event) => {
       setBatteryLevel(event.batteryLevel);
     });
+    // remove listener
     return () => subscription.remove();
   },[]);
 
@@ -142,6 +157,7 @@ export default function MapScreen({ color }) {
     if(currentLocation === null){
       return;
     }
+    // bus update 10s, low battery -> 30s
     const timer = setInterval(() => updateBuses(currentLocation.coords.latitude, currentLocation.coords.longitude), isBatteryLow ? 30000 : 10000);
     return () => clearInterval(timer);
   } , [currentLocation,isBatteryLow] );
@@ -190,6 +206,7 @@ export default function MapScreen({ color }) {
         </MapView>)
 
         : (<Text>getting location...</Text>)}
+         {/* long press -> test mode on/off */}
          <Text style={styles.batteryText} onLongPress={() => setTestLow(!testLow)}>Battery {Math.round(batteryLevel*100)}%{isBatteryLow ? " - low, buses update every 30s" : ""}{testLow ? " (test)" : ""}</Text>
       <View style={styles.card}>
         <ScrollView showsVerticalScrollIndicator={false}>
