@@ -1,4 +1,5 @@
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
+import { Ionicons } from "@react-native-vector-icons/ionicons";
 
 import HomeScreen from "./screens/HomeScreen";
 import MapScreen from "./screens/MapScreen";
@@ -7,13 +8,34 @@ import SettingsScreen from "./screens/SettingsScreen";
 
 const Tab = createBottomTabNavigator();
 
+// Each key matches the name prop of a Tab.Screen below.
+const tabIcons = {
+  Home: "home",
+  Map: "map",
+  Schedule: "calendar",
+  Settings: "settings",
+};
+
 export default function MainTabs({ themeKey, color, setThemeKey }) {
   return (
     <Tab.Navigator
-      screenOptions={{
+      screenOptions={({ route }) => ({
         headerShown: false,
+        // React Navigation passes the active or inactive tint to tabBarIcon.
         tabBarActiveTintColor: color,
-      }}
+        tabBarIcon: ({ focused, color: iconColor, size }) => {
+          // route.name looks up the base icon for this tab.
+          // The selected tab uses the filled icon, and the others use outlines.
+          const icon = tabIcons[route.name];
+          return (
+            <Ionicons
+              name={focused ? icon : `${icon}-outline`}
+              color={iconColor}
+              size={size}
+            />
+          );
+        },
+      })}
     >
       <Tab.Screen name="Home">
         {(props) => <HomeScreen {...props} color={color} />}

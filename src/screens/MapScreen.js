@@ -1,23 +1,32 @@
 import * as Location from "expo-location";
 import * as Battery from "expo-battery";
+import { useIsFocused } from "@react-navigation/native";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import MapView, { Marker } from "react-native-maps";
 import { addDoc, collection, deleteDoc, doc, getDocs } from "firebase/firestore";
 import { db } from "../firebaseConfig";
-import GtfsRealtimeBindings from "gtfs-realtime-bindings";
 import { routeNames } from "../translinkRoutes";
+import { fetchTranslinkFeed, getTranslinkStopId, getUpcomingArrivals } from "../translinkRealtime";
 
 export default function MapScreen({ color }) {
+  const isFocused = useIsFocused();
   const [currentLocation, setCurrentLocation] = useState(null);
   const [stops, setStops] = useState([]);
   const [selectedStop, setSelectedStop] = useState(null);
+  const [arrivalResult, setArrivalResult] = useState(null);
   const [favourites, setFavourites] = useState([]);
   const [region, setRegion] = useState(null);
   const [buses, setBuses] = useState([]);
   const [batteryLevel,setBatteryLevel] = useState(1);
   const [testLow,setTestLow] = useState(false);
   const isBatteryLow = testLow || batteryLevel <= 0.2;
+  const stopNumber = selectedStop?.tags.ref;
+  const stopId = getTranslinkStopId(stopNumber);
+  const currentArrivals = arrivalResult?.stopId === stopId ? arrivalResult : null;
+  const stopIsSaved = selectedStop && favourites.some(
+    (fav) => fav.lat === selectedStop.lat && fav.lng === selectedStop.lon,
+  );
 
   async function updateLocation() {
     const { status } = await Location.requestForegroundPermissionsAsync();
@@ -57,13 +66,12 @@ export default function MapScreen({ color }) {
 
   async function updateBuses(lat, lng){
     try {
-      const response = await fetch("https://gtfsapi.translink.ca/v3/gtfsposition?apikey=" + process.env.EXPO_PUBLIC_TRANSLINK_KEY);
-      const buffer = await response.arrayBuffer();
-      const feed = GtfsRealtimeBindings.transit_realtime.FeedMessage.decode(new Uint8Array(buffer));
+      const feed = await fetchTranslinkFeed("gtfsposition");
       const list = [];
       feed.entity.forEach((e) => {
-        if(Math.abs(e.vehicle.position.latitude - lat) < 0.01 && Math.abs(e.vehicle.position.longitude - lng) < 0.015){
-          list.push({ label: e.vehicle.vehicle.label, route: routeNames[e.vehicle.trip.routeId] || e.vehicle.trip.routeId,
+        if(e.vehicle?.position && Math.abs(e.vehicle.position.latitude - lat) < 0.01 && Math.abs(e.vehicle.position.longitude - lng) < 0.015){
+          const routeId = e.vehicle.trip?.routeId;
+          list.push({ label: e.vehicle.vehicle?.label || e.id, route: routeNames[routeId] || routeId || "Bus",
             lat: e.vehicle.position.latitude, lng: e.vehicle.position.longitude });
         }
       });
@@ -75,8 +83,7 @@ export default function MapScreen({ color }) {
   }
 
   async function saveFavourite() {
-    if(favourites.filter((fav) => fav.lat === selectedStop.lat
-      && fav.lng === selectedStop.lon).length > 0){
+    if(stopIsSaved){
       alert("Already saved");
       return;
     }
@@ -105,6 +112,16 @@ export default function MapScreen({ color }) {
 
   function moveToFavourite(fav){
     setRegion({ latitude: fav.lat, longitude: fav.lng, latitudeDelta: 0.005, longitudeDelta: 0.005 });
+  }
+
+  function showFavourite(fav) {
+    moveToFavourite(fav);
+    // Saved stops use Firestore fields. Give the card the same shape as a nearby stop.
+    setSelectedStop({
+      lat: fav.lat,
+      lon: fav.lng,
+      tags: { name: fav.name, ref: fav.ref, route_ref: fav.routes },
+    });
   }
 
   async function deleteFavourite(id){
@@ -146,6 +163,34 @@ export default function MapScreen({ color }) {
     return () => clearInterval(timer);
   } , [currentLocation,isBatteryLow] );
 
+  useEffect(() => {
+    if (!isFocused || !stopId) return;
+
+    const controller = new AbortController();
+    let timer;
+
+    async function refreshArrivals() {
+      try {
+        const feed = await fetchTranslinkFeed("gtfsrealtime", controller.signal);
+        if (controller.signal.aborted) return;
+        const now = Date.now();
+        setArrivalResult({ stopId, now, arrivals: getUpcomingArrivals(feed, stopId, now) });
+      } catch {
+        if (controller.signal.aborted) return;
+        setArrivalResult({ stopId, error: true });
+      }
+      // Wait for this download to finish before starting the next refresh.
+      timer = setTimeout(refreshArrivals, isBatteryLow ? 60000 : 30000);
+    }
+
+    refreshArrivals();
+    // Switching stops or tabs cancels the old request so it cannot replace the new card.
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [isFocused, stopId, isBatteryLow]);
+
 
   return (
     <View style={styles.container}>
@@ -167,12 +212,12 @@ export default function MapScreen({ color }) {
           {stops.filter((stop) => favourites.filter((fav) => fav.lat === stop.lat && fav.lng === stop.lon).length === 0)
             .map((stop) => {
             return (<Marker key={stop.id} coordinate={{ latitude: stop.lat, longitude: stop.lon }}
-              title={stop.tags.name} description={stop.tags.route_ref} pinColor={color} onPress={() => setSelectedStop(stop)} />);
+              accessibilityLabel={stop.tags.name || "Bus stop"} pinColor={color} onPress={() => setSelectedStop(stop)} />);
           })}
 
           {favourites.map((fav) => {
             return (<Marker key={fav.id} coordinate={{ latitude: fav.lat, longitude: fav.lng }}
-              title={fav.name} pinColor="gold" zIndex={1} />);
+              accessibilityLabel={fav.name || "Saved bus stop"} pinColor="gold" zIndex={1} onPress={() => showFavourite(fav)} />);
           })}
 
           {buses.map((bus, i) => {
@@ -191,42 +236,85 @@ export default function MapScreen({ color }) {
 
         : (<Text>getting location...</Text>)}
          <Text style={styles.batteryText} onLongPress={() => setTestLow(!testLow)}>Battery {Math.round(batteryLevel*100)}%{isBatteryLow ? " - low, buses update every 30s" : ""}{testLow ? " (test)" : ""}</Text>
-      <View style={styles.card}>
-        <ScrollView showsVerticalScrollIndicator={false}>
-          {selectedStop ? (
-            <View style={styles.section}>
-              <Text style={styles.stopName}>{selectedStop.tags.name}</Text>
-              <Text style={styles.stopInfo}>Stop #{selectedStop.tags.ref}</Text>
-              <Text style={styles.stopInfo}>Routes: {selectedStop.tags.route_ref}</Text>
-              <Pressable style={[styles.button, { borderColor: color }]} onPress={saveFavourite}>
+      <View style={[styles.card, selectedStop && styles.detailsCard]}>
+        {selectedStop && (
+          <View style={styles.detailsHeader}>
+            <View style={styles.stopTitle}>
+              <Text style={styles.stopName}>{selectedStop.tags.name || "Bus stop"}</Text>
+              {stopNumber ? <Text style={styles.stopInfo}>Stop #{stopNumber}</Text> : null}
+              {selectedStop.tags.route_ref ? <Text style={styles.stopInfo}>Routes {selectedStop.tags.route_ref}</Text> : null}
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close stop details"
+              hitSlop={8}
+              onPress={() => {
+                setSelectedStop(null);
+                setArrivalResult(null);
+              }}
+            >
+              <Text style={[styles.buttonText, { color }]}>Close</Text>
+            </Pressable>
+          </View>
+        )}
+        {selectedStop ? (
+          <ScrollView key={selectedStop.lat + ":" + selectedStop.lon} showsVerticalScrollIndicator={false}>
+            <Text style={styles.heading}>Live arrivals</Text>
+            {!stopId ? (
+              <Text style={styles.stopInfo}>This stop could not be matched to TransLink.</Text>
+            ) : !currentArrivals ? (
+              <ActivityIndicator color={color} accessibilityLabel="Loading live arrivals" />
+            ) : currentArrivals.error ? (
+              <Text style={styles.stopInfo}>Live arrivals are unavailable right now.</Text>
+            ) : currentArrivals.arrivals.length === 0 ? (
+              <Text style={styles.stopInfo}>No live arrival estimates for this stop.</Text>
+            ) : currentArrivals.arrivals.map((arrival) => {
+              const minutes = Math.ceil((arrival.time - currentArrivals.now) / 60000);
+              return (
+                <View key={arrival.id} style={styles.arrivalRow}>
+                  <Text style={[styles.routeBadge, { color }]}>{arrival.route}</Text>
+                  <Text style={styles.destination}>{arrival.destination || "Destination unavailable"}</Text>
+                  <Text style={[styles.buttonText, { color }]}>
+                    {minutes <= 1 ? "Due" : minutes + " min"}
+                  </Text>
+                </View>
+              );
+            })}
+            {stopIsSaved ? (
+              <Text style={styles.savedStatus}>Saved stop</Text>
+            ) : (
+              <Pressable accessibilityRole="button" style={[styles.button, { borderColor: color }]} onPress={saveFavourite}>
                 <Text style={[styles.buttonText, { color }]}>Save Stop</Text>
               </Pressable>
-            </View>
-          ) : null}
+            )}
+            <Text style={styles.attribution}>Route and arrival data used in this product or service is provided by permission of TransLink. TransLink assumes no responsibility for the accuracy or currency of the Data used in this product or service.</Text>
+          </ScrollView>
+        ) : (
+          <ScrollView key="stops" showsVerticalScrollIndicator={false}>
+            <Text style={styles.heading}>Saved stops</Text>
+            {favourites.map((item) => (
+              <View key={item.id} style={styles.row}>
+                <TouchableOpacity style={{ flex: 1 }} onPress={() => showFavourite(item)}>
+                  <Text>{item.name} ({item.ref})</Text>
+                </TouchableOpacity>
+                <Pressable style={[styles.smallButton, { borderColor: color }]} onPress={() => deleteFavourite(item.id)}>
+                  <Text style={[styles.buttonText, { color }]}>Delete</Text>
+                </Pressable>
+              </View>
+            ))}
 
-          <Text style={styles.heading}>Saved stops</Text>
-          {favourites.map((item) => (
-            <View key={item.id} style={styles.row}>
-              <TouchableOpacity style={{ flex: 1 }} onPress={() => moveToFavourite(item)}>
-                <Text>{item.name} ({item.ref})</Text>
+            <Text style={styles.heading}>Nearby stops</Text>
+            {stops.map((item) => (
+              <TouchableOpacity key={item.id} style={styles.row} onPress={() => setSelectedStop(item)}>
+                <Text>{item.tags.name} ({item.tags.ref})</Text>
               </TouchableOpacity>
-              <Pressable style={[styles.smallButton, { borderColor: color }]} onPress={() => deleteFavourite(item.id)}>
-                <Text style={[styles.buttonText, { color }]}>Delete</Text>
-              </Pressable>
-            </View>
-          ))}
+            ))}
 
-          <Text style={styles.heading}>Nearby stops</Text>
-          {stops.map((item) => (
-            <TouchableOpacity key={item.id} style={styles.row} onPress={() => setSelectedStop(item)}>
-              <Text>{item.tags.name} ({item.tags.ref})</Text>
-            </TouchableOpacity>
-          ))}
-
-          <Pressable style={[styles.button, { borderColor: color }]} onPress={updateLocation}>
-            <Text style={[styles.buttonText, { color }]}>Refresh stops</Text>
-          </Pressable>
-        </ScrollView>
+            <Pressable style={[styles.button, { borderColor: color }]} onPress={updateLocation}>
+              <Text style={[styles.buttonText, { color }]}>Refresh stops</Text>
+            </Pressable>
+          </ScrollView>
+        )}
       </View>
     </View>
   );
@@ -246,9 +334,16 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 16,
   },
-  section: { marginBottom: 12 },
+  detailsCard: { height: "auto", maxHeight: "56%", elevation: 4, shadowColor: "#000", shadowOpacity: 0.15, shadowRadius: 12, shadowOffset: { width: 0, height: 3 } },
+  detailsHeader: { flexDirection: "row", alignItems: "flex-start", gap: 12, marginBottom: 8 },
+  stopTitle: { flex: 1 },
   stopName: { fontSize: 18, fontWeight: "bold" },
-  stopInfo: { color: "grey", marginTop: 2 },
+  stopInfo: { color: "#54585A", marginTop: 2 },
+  arrivalRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#DADADA" },
+  routeBadge: { backgroundColor: "#F5F5F5", borderRadius: 6, paddingVertical: 4, paddingHorizontal: 8, fontWeight: "bold" },
+  destination: { flex: 1, color: "#222" },
+  attribution: { color: "#54585A", fontSize: 11, marginTop: 10 },
+  savedStatus: { color: "#54585A", fontWeight: "600", textAlign: "center", marginTop: 12 },
   heading: { fontSize: 16, fontWeight: "bold", marginTop: 8, marginBottom: 4 },
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 6 },
   button: { borderWidth: 1.5, borderRadius: 12, paddingVertical: 12, alignItems: "center", marginTop: 10 },
