@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,6 +13,7 @@ import {
 
 import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
+import * as Location from "expo-location";
 
 import {
   addDoc,
@@ -36,13 +38,11 @@ const palettes = {
     dark: "#A6192E",
     tint: "#FCEEF1",
   },
-
   [themes.blue]: {
     primary: "#245C7C",
     dark: "#17435E",
     tint: "#EAF3F8",
   },
-
   [themes.green]: {
     primary: "#24613C",
     dark: "#19472C",
@@ -55,8 +55,6 @@ const palettes = {
 // ==========================================
 
 // JavaScript Date uses 0 for Sunday and 1 for Monday.
-// Keep the same IDs used by HomeScreen and Firestore.
-
 const WEEKDAYS = [
   { id: 1, label: "Mon" },
   { id: 2, label: "Tue" },
@@ -69,11 +67,77 @@ const WEEKDAYS = [
 
 // Convert weekday IDs into readable text.
 function dayLabels(days) {
-  if (!Array.isArray(days) || !days.length) return "No days selected";
+  if (!Array.isArray(days) || !days.length) {
+    return "No days selected";
+  }
 
   return WEEKDAYS.filter((day) => days.includes(day.id))
     .map((day) => day.label)
     .join(", ");
+}
+
+// ==========================================
+// LOCATION HELPER FUNCTIONS
+// ==========================================
+
+// Check whether the coordinates are valid.
+function validCoordinates(latitude, longitude) {
+  return (
+    Number.isFinite(latitude) &&
+    Number.isFinite(longitude) &&
+    latitude >= -90 &&
+    latitude <= 90 &&
+    longitude >= -180 &&
+    longitude <= 180
+  );
+}
+
+// Expand common abbreviations before searching.
+function prepareSearchQuery(query) {
+  return query
+    .trim()
+    .replace(/\bSFU\b/gi, "Simon Fraser University")
+    .replace(/\bUBC\b/gi, "University of British Columbia");
+}
+
+// Convert the Photon API result into a readable address.
+function formatPhotonAddress(properties) {
+  const street = [properties.housenumber, properties.street]
+    .filter(Boolean)
+    .join(" ");
+
+  const parts = [
+    properties.name,
+    street,
+    properties.district,
+    properties.city ||
+      properties.town ||
+      properties.village ||
+      properties.county,
+    properties.state,
+    properties.postcode,
+    properties.country,
+  ];
+
+  // Remove empty values and duplicate address components.
+  return [...new Set(parts.filter(Boolean))].join(", ");
+}
+
+// Retrieve previously saved coordinates from Firestore.
+// Older commute documents may not contain these fields.
+function getSavedLocation(commute, field) {
+  const latitude = commute[field + "Latitude"];
+  const longitude = commute[field + "Longitude"];
+
+  if (!validCoordinates(latitude, longitude)) {
+    return null;
+  }
+
+  return {
+    latitude: latitude,
+    longitude: longitude,
+    address: commute[field + "Address"] || "",
+  };
 }
 
 // ==========================================
@@ -91,6 +155,152 @@ function FormField({ label, ...props }) {
         placeholderTextColor="#737373"
         {...props}
       />
+    </View>
+  );
+}
+
+// ==========================================
+// REUSABLE LOCATION INPUT COMPONENT
+// ==========================================
+
+// This component is used for both origin and destination.
+function LocationField({
+  label,
+  placeholder,
+  value,
+  onChangeText,
+  location,
+  results,
+  searching,
+  locating,
+  disabled,
+  onSearch,
+  onSelect,
+  onClear,
+  onCurrentLocation,
+  accent,
+  dark,
+  tint,
+}) {
+  return (
+    <View style={styles.field}>
+      <Text style={styles.fieldLabel}>{label}</Text>
+
+      {/* Location input and search button */}
+      <View style={styles.locationInputRow}>
+        <TextInput
+          style={[styles.input, styles.locationInput]}
+          placeholder={placeholder}
+          placeholderTextColor="#737373"
+          accessibilityLabel={label}
+          value={value}
+          onChangeText={onChangeText}
+          editable={!disabled}
+          returnKeyType="search"
+          onSubmitEditing={() => {
+            if (!disabled && value.trim()) {
+              onSearch();
+            }
+          }}
+        />
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Search ${label}`}
+          disabled={disabled || !value.trim()}
+          onPress={onSearch}
+          style={[
+            styles.searchButton,
+            { backgroundColor: accent },
+
+            (disabled || !value.trim()) && styles.dimmed,
+          ]}
+        >
+          {searching ? (
+            <ActivityIndicator color="white" />
+          ) : (
+            <Ionicons name="search-outline" size={22} color="white" />
+          )}
+        </Pressable>
+      </View>
+
+      {/* Use the device's GPS as the origin */}
+      {onCurrentLocation && (
+        <Pressable
+          accessibilityRole="button"
+          onPress={onCurrentLocation}
+          disabled={disabled}
+          style={[styles.locationAction, disabled && styles.dimmed]}
+        >
+          {locating ? (
+            <ActivityIndicator color={accent} />
+          ) : (
+            <Ionicons name="locate-outline" size={20} color={accent} />
+          )}
+
+          <Text style={[styles.linkText, { color: dark }]}>
+            {locating ? "Getting location..." : "Use current location"}
+          </Text>
+        </Pressable>
+      )}
+
+      {/* Display the search results from Photon */}
+      {results.length > 0 && (
+        <View style={styles.resultsBox}>
+          <Text style={styles.resultsTitle}>Select a matching location</Text>
+
+          {results.map((result, index) => (
+            <Pressable
+              key={result.latitude + "," + result.longitude + "-" + index}
+              accessibilityRole="button"
+              disabled={disabled}
+              onPress={() => onSelect(result)}
+              style={[styles.resultRow, index > 0 && styles.resultDivider]}
+            >
+              <Ionicons name="location-outline" size={22} color={accent} />
+
+              <View style={styles.flex}>
+                <Text style={styles.resultName}>
+                  {result.address || "Location match " + (index + 1)}
+                </Text>
+              </View>
+
+              <Ionicons name="chevron-forward" size={17} color="#54585A" />
+            </Pressable>
+          ))}
+        </View>
+      )}
+
+      {/* Display the location selected by the user */}
+      {location ? (
+        <View style={[styles.selectedLocation, { backgroundColor: tint }]}>
+          <View style={styles.locationAction}>
+            <Ionicons name="checkmark-circle-outline" size={20} color={dark} />
+
+            <Text style={[styles.linkText, { color: dark }]}>
+              Selected location
+            </Text>
+          </View>
+
+          {/* Display the address instead of raw coordinates */}
+          <Text style={styles.resultName}>{location.address || value}</Text>
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={onClear}
+            disabled={disabled}
+            style={styles.clearLocation}
+          >
+            <Text style={[styles.linkText, { color: dark }]}>
+              Change location
+            </Text>
+          </Pressable>
+        </View>
+      ) : results.length === 0 ? (
+        <Text style={styles.helperText}>
+          Enter a place name or address and tap search.
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -126,6 +336,20 @@ export default function ScheduleScreen({ color }) {
 
   const [editingId, setEditingId] = useState(null);
 
+  // Geographic location state
+  const [originLocation, setOriginLocation] = useState(null);
+
+  const [destinationLocation, setDestinationLocation] = useState(null);
+
+  // Store the search results and which input they belong to.
+  const [locationResults, setLocationResults] = useState({
+    field: null,
+    items: [],
+  });
+
+  // Track whether a location search or GPS request is running.
+  const [locationTask, setLocationTask] = useState(null);
+
   // Firestore state
   const [commutes, setCommutes] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -137,7 +361,7 @@ export default function ScheduleScreen({ color }) {
   // null means all days are displayed.
   const [filterDay, setFilterDay] = useState(null);
 
-  const busy = saving || deletingId !== null;
+  const busy = saving || deletingId !== null || locationTask !== null;
 
   // ==========================================
   // READ COMMUTES FROM FIRESTORE
@@ -155,7 +379,7 @@ export default function ScheduleScreen({ color }) {
     }
 
     try {
-      // Retrieve the authenticated user's commute collection.
+      // Retrieve the signed-in user's commute collection.
       const snapshot = await getDocs(collection(db, "users", uid, "commutes"));
 
       // Convert Firestore documents into JavaScript objects.
@@ -164,7 +388,7 @@ export default function ScheduleScreen({ color }) {
         ...item.data(),
       }));
 
-      // Sort commutes by their departure time.
+      // Sort commutes by departure time.
       list.sort((a, b) => (a.time || "").localeCompare(b.time || ""));
 
       setCommutes(list);
@@ -177,7 +401,7 @@ export default function ScheduleScreen({ color }) {
     }
   }, [uid]);
 
-  // Reload saved commutes whenever the user opens Schedule.
+  // Reload saved commutes whenever Schedule becomes active.
   useFocusEffect(
     useCallback(() => {
       loadCommutes();
@@ -188,6 +412,13 @@ export default function ScheduleScreen({ color }) {
   // FORM MANAGEMENT
   // ==========================================
 
+  function clearLocationResults() {
+    setLocationResults({
+      field: null,
+      items: [],
+    });
+  }
+
   // Reset all form inputs.
   function clearForm() {
     setName("");
@@ -196,6 +427,11 @@ export default function ScheduleScreen({ color }) {
     setTime("");
 
     setDays([1, 2, 3, 4, 5]);
+
+    setOriginLocation(null);
+    setDestinationLocation(null);
+
+    clearLocationResults();
 
     setEditingId(null);
   }
@@ -210,8 +446,7 @@ export default function ScheduleScreen({ color }) {
   function openForm() {
     clearForm();
 
-    // If a weekday filter is selected,
-    // automatically select that day in the form.
+    // Automatically select the filtered weekday.
     if (filterDay !== null) {
       setDays([filterDay]);
     }
@@ -231,6 +466,259 @@ export default function ScheduleScreen({ color }) {
         ? current.filter((day) => day !== id)
         : [...current, id],
     );
+  }
+
+  // ==========================================
+  // LOCATION INPUT MANAGEMENT
+  // ==========================================
+
+  // Clear the old coordinates when the origin text changes.
+  function changeOrigin(text) {
+    setOrigin(text);
+    setOriginLocation(null);
+    clearLocationResults();
+  }
+
+  // Clear the old coordinates when the destination changes.
+  function changeDestination(text) {
+    setDestination(text);
+    setDestinationLocation(null);
+    clearLocationResults();
+  }
+
+  // Store the location selected by the user.
+  function selectLocation(field, location) {
+    if (field === "origin") {
+      setOriginLocation(location);
+    } else {
+      setDestinationLocation(location);
+    }
+
+    clearLocationResults();
+  }
+
+  // Remove the linked location without deleting the text.
+  function clearLinkedLocation(field) {
+    if (field === "origin") {
+      setOriginLocation(null);
+    } else {
+      setDestinationLocation(null);
+    }
+
+    clearLocationResults();
+  }
+
+  // ==========================================
+  // LOCATION SEARCH / PHOTON API
+  // ==========================================
+
+  // Search for a place name or address using
+  // Photon and OpenStreetMap data.
+  async function searchLocation(field) {
+    if (busy) return;
+
+    // Determine which location input is being searched.
+    const query = field === "origin" ? origin.trim() : destination.trim();
+
+    if (!query) {
+      Alert.alert("Enter a location", "Enter a place name or address first.");
+
+      return;
+    }
+
+    // Expand common abbreviations such as SFU.
+    const searchQuery = prepareSearchQuery(query);
+
+    // Start the loading state.
+    setLocationTask(field);
+
+    // Remove any previously selected location.
+    // This prevents incorrect old coordinates from remaining.
+    clearLinkedLocation(field);
+
+    try {
+      // ==========================================
+      // PREPARE THE API REQUEST
+      // ==========================================
+
+      const baseUrl = "https://photon.komoot.io/api/";
+
+      // Restrict results to the Metro Vancouver area.
+      // Bounding box format:
+      // min longitude, min latitude,
+      // max longitude, max latitude.
+      const boundingBox = "-123.4,49.0,-122.35,49.55";
+
+      // Construct the API request URL.
+      // Limit the number of search results to 5.
+      const url =
+        baseUrl +
+        "?q=" +
+        encodeURIComponent(searchQuery) +
+        "&limit=5" +
+        "&lang=en" +
+        "&lat=49.25" +
+        "&lon=-123.0" +
+        "&bbox=" +
+        encodeURIComponent(boundingBox);
+
+      // ==========================================
+      // RETRIEVE LOCATION DATA
+      // ==========================================
+
+      // Send an HTTP request to the Photon server.
+      const response = await fetch(url);
+
+      // Check whether the request was successful.
+      if (!response.ok) {
+        throw new Error("Location server returned " + response.status);
+      }
+
+      // Convert the JSON response into a JavaScript object.
+      const data = await response.json();
+
+      // Check whether the response contains search results.
+      if (!Array.isArray(data.features) || data.features.length === 0) {
+        Alert.alert(
+          "Location not found",
+          "Try entering the full place name or street address.",
+        );
+
+        return;
+      }
+
+      // ==========================================
+      // PROCESS THE RETRIEVED DATA
+      // ==========================================
+
+      const results = [];
+
+      data.features.forEach((feature) => {
+        const coordinates = feature.geometry?.coordinates;
+
+        const properties = feature.properties || {};
+
+        if (feature.geometry?.type !== "Point" || !Array.isArray(coordinates)) {
+          return;
+        }
+
+        // GeoJSON stores longitude first,
+        // followed by latitude.
+        const longitude = coordinates[0];
+        const latitude = coordinates[1];
+
+        // Ignore invalid coordinates.
+        if (!validCoordinates(latitude, longitude)) {
+          return;
+        }
+
+        // Convert the API properties into a readable address.
+        const address = formatPhotonAddress(properties);
+
+        if (!address) {
+          return;
+        }
+
+        // Add the location to the results array.
+        results.push({
+          latitude: latitude,
+          longitude: longitude,
+          address: address,
+        });
+      });
+
+      if (results.length === 0) {
+        Alert.alert(
+          "Location not found",
+          "No matching locations were found. Try a more specific search.",
+        );
+
+        return;
+      }
+
+      // ==========================================
+      // UPDATE THE USER INTERFACE
+      // ==========================================
+
+      // Store the results in React state.
+      // The user must select the correct location.
+      setLocationResults({
+        field: field,
+        items: results,
+      });
+
+      console.log("Locations found:", results.length);
+    } catch (err) {
+      console.log("Location search failed:", err.message);
+
+      Alert.alert(
+        "Search failed",
+        "Could not retrieve locations. Check your connection and try again.",
+      );
+    } finally {
+      // Stop the loading indicator.
+      setLocationTask(null);
+    }
+  }
+
+  // ==========================================
+  // CURRENT LOCATION / GPS
+  // ==========================================
+
+  // Expo Location is still used to access native GPS.
+  // Photon is only used for manual location searches.
+  async function useCurrentLocation() {
+    if (busy) return;
+
+    setLocationTask("gps");
+    clearLocationResults();
+
+    try {
+      // Request permission to access the device location.
+      const { status } = await Location.requestForegroundPermissionsAsync();
+
+      if (status !== "granted") {
+        Alert.alert(
+          "Permission denied",
+          "Please allow location access to use your current location.",
+        );
+
+        return;
+      }
+
+      // Retrieve the device's current GPS coordinates.
+      const location = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+
+      const latitude = location.coords.latitude;
+
+      const longitude = location.coords.longitude;
+
+      if (!validCoordinates(latitude, longitude)) {
+        throw new Error("Invalid location coordinates.");
+      }
+
+      // Keep the existing label, such as Home.
+      // If the input is empty, use Current location.
+      setOrigin(origin.trim() || "Current location");
+
+      // Store the GPS coordinates in React state.
+      setOriginLocation({
+        latitude: latitude,
+        longitude: longitude,
+        address: "Device location",
+      });
+    } catch (err) {
+      console.log("Current location failed:", err.message);
+
+      Alert.alert(
+        "Location unavailable",
+        "Could not retrieve your current location. Try searching for an address instead.",
+      );
+    } finally {
+      setLocationTask(null);
+    }
   }
 
   // ==========================================
@@ -264,21 +752,64 @@ export default function ScheduleScreen({ color }) {
       return;
     }
 
-    // At least one day must be selected.
+    // At least one weekday must be selected.
     if (days.length === 0) {
       Alert.alert("Select days", "Choose at least one day.");
 
       return;
     }
 
-    // Prepare the information to store in Firestore.
-    // Keep the same structure used by HomeScreen.
+    // A text-only commute can still be saved.
+    // Destination coordinates will be needed
+    // for destination-specific weather later.
+    if (!destinationLocation) {
+      Alert.alert(
+        "Destination not linked",
+        "You can save this commute without coordinates, but destination-specific weather will not be available.",
+        [
+          {
+            text: "Go back",
+            style: "cancel",
+          },
+          {
+            text: "Save anyway",
+            onPress: writeCommute,
+          },
+        ],
+      );
+
+      return;
+    }
+
+    await writeCommute();
+  }
+
+  // Write the validated commute into Firestore.
+  async function writeCommute() {
+    if (!uid || busy || loading) return;
+
+    // Prepare the commute document.
+    // Keep the existing fields for HomeScreen.
     const commuteData = {
       name: name.trim(),
       origin: origin.trim(),
       destination: destination.trim(),
       time: time.trim(),
       days: [...days],
+
+      // Origin geographic information.
+      originLatitude: originLocation?.latitude ?? null,
+
+      originLongitude: originLocation?.longitude ?? null,
+
+      originAddress: originLocation?.address || "",
+
+      // Destination geographic information.
+      destinationLatitude: destinationLocation?.latitude ?? null,
+
+      destinationLongitude: destinationLocation?.longitude ?? null,
+
+      destinationAddress: destinationLocation?.address || "",
     };
 
     setSaving(true);
@@ -288,15 +819,15 @@ export default function ScheduleScreen({ color }) {
         // CREATE: Add a new commute document.
         await addDoc(collection(db, "users", uid, "commutes"), commuteData);
       } else {
-        // UPDATE: Modify an existing commute document.
+        // UPDATE: Modify the existing document.
         await updateDoc(
           doc(db, "users", uid, "commutes", editingId),
           commuteData,
         );
       }
 
-      // If the saved commute does not match
-      // the selected filter, show all days.
+      // Show all days if the saved commute does not
+      // match the currently selected weekday filter.
       if (filterDay !== null && !days.includes(filterDay)) {
         setFilterDay(null);
       }
@@ -327,8 +858,14 @@ export default function ScheduleScreen({ color }) {
 
     setDays(Array.isArray(commute.days) ? [...commute.days] : [1, 2, 3, 4, 5]);
 
-    setEditingId(commute.id);
+    // Retrieve previously saved geographic information.
+    setOriginLocation(getSavedLocation(commute, "origin"));
 
+    setDestinationLocation(getSavedLocation(commute, "destination"));
+
+    clearLocationResults();
+
+    setEditingId(commute.id);
     setFormOpen(true);
 
     // Return to the top of the screen.
@@ -349,7 +886,6 @@ export default function ScheduleScreen({ color }) {
         text: "Cancel",
         style: "cancel",
       },
-
       {
         text: "Delete",
         style: "destructive",
@@ -389,7 +925,6 @@ export default function ScheduleScreen({ color }) {
 
   // Filter the array already retrieved from Firestore.
   // No additional database request is required.
-
   const visibleCommutes =
     filterDay === null
       ? commutes
@@ -434,6 +969,7 @@ export default function ScheduleScreen({ color }) {
             style={({ pressed }) => [
               styles.primaryButton,
               { backgroundColor: accent },
+
               (pressed || busy) && styles.dimmed,
             ]}
           >
@@ -454,7 +990,7 @@ export default function ScheduleScreen({ color }) {
 
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Cancel editing"
+                accessibilityLabel="Close form"
                 onPress={closeForm}
                 disabled={busy}
                 style={styles.iconButton}
@@ -472,23 +1008,64 @@ export default function ScheduleScreen({ color }) {
               editable={!busy}
             />
 
-            {/* Origin */}
-            <FormField
+            {/* Origin location */}
+            <LocationField
               label="From"
-              placeholder="e.g. Home"
+              placeholder="e.g. Home or an address"
               value={origin}
-              onChangeText={setOrigin}
-              editable={!busy}
+              onChangeText={changeOrigin}
+              location={originLocation}
+              results={
+                locationResults.field === "origin" ? locationResults.items : []
+              }
+              searching={locationTask === "origin"}
+              locating={locationTask === "gps"}
+              disabled={busy}
+              onSearch={() => searchLocation("origin")}
+              onSelect={(location) => selectLocation("origin", location)}
+              onClear={() => clearLinkedLocation("origin")}
+              onCurrentLocation={useCurrentLocation}
+              accent={accent}
+              dark={dark}
+              tint={tint}
             />
 
-            {/* Destination */}
-            <FormField
+            {/* Destination location */}
+            <LocationField
               label="To"
               placeholder="e.g. SFU Burnaby"
               value={destination}
-              onChangeText={setDestination}
-              editable={!busy}
+              onChangeText={changeDestination}
+              location={destinationLocation}
+              results={
+                locationResults.field === "destination"
+                  ? locationResults.items
+                  : []
+              }
+              searching={locationTask === "destination"}
+              disabled={busy}
+              onSearch={() => searchLocation("destination")}
+              onSelect={(location) => selectLocation("destination", location)}
+              onClear={() => clearLinkedLocation("destination")}
+              accent={accent}
+              dark={dark}
+              tint={tint}
             />
+
+            {/* OpenStreetMap attribution */}
+            <Text
+              accessibilityRole="link"
+              style={[styles.helperText, { textDecorationLine: "underline" }]}
+              onPress={() =>
+                Linking.openURL(
+                  "https://www.openstreetmap.org/copyright",
+                ).catch((err) =>
+                  console.log("Could not open attribution:", err),
+                )
+              }
+            >
+              Location data © OpenStreetMap contributors
+            </Text>
 
             {/* Departure time */}
             <FormField
@@ -501,7 +1078,7 @@ export default function ScheduleScreen({ color }) {
               editable={!busy}
             />
 
-            {/* Weekday selection */}
+            {/* Recurring weekday selection */}
             <Text style={styles.fieldLabel}>Repeat on</Text>
 
             <View style={styles.daysRow}>
@@ -649,7 +1226,7 @@ export default function ScheduleScreen({ color }) {
         </View>
 
         {/* =====================================
-            SAVED COMMUTES SECTION HEADER
+            SAVED COMMUTES HEADER
         ===================================== */}
 
         <View style={styles.rowBetween}>
@@ -666,7 +1243,7 @@ export default function ScheduleScreen({ color }) {
             )}
           </View>
 
-          {/* Refresh button */}
+          {/* Refresh saved commutes */}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Refresh saved commutes"
@@ -735,119 +1312,160 @@ export default function ScheduleScreen({ color }) {
         ) : (
           /* Display each saved commute */
 
-          visibleCommutes.map((commute) => (
-            <View key={commute.id} style={styles.card}>
-              {/* Commute name and departure time */}
-              <View style={styles.commuteHeader}>
-                <View style={[styles.commuteIcon, { backgroundColor: tint }]}>
-                  <Ionicons name="calendar-outline" size={23} color={accent} />
+          visibleCommutes.map((commute) => {
+            // Check whether the destination has coordinates.
+            const hasDestination = validCoordinates(
+              commute.destinationLatitude,
+              commute.destinationLongitude,
+            );
+
+            return (
+              <View key={commute.id} style={styles.card}>
+                {/* Commute name and departure time */}
+                <View style={styles.commuteHeader}>
+                  <View style={[styles.commuteIcon, { backgroundColor: tint }]}>
+                    <Ionicons
+                      name="calendar-outline"
+                      size={23}
+                      color={accent}
+                    />
+                  </View>
+
+                  <View style={styles.flex}>
+                    <Text style={styles.commuteName}>{commute.name}</Text>
+
+                    <Text style={styles.smallText}>Planned departure</Text>
+                  </View>
+
+                  <Text style={[styles.commuteTime, { color: dark }]}>
+                    {commute.time}
+                  </Text>
                 </View>
 
-                <View style={styles.flex}>
-                  <Text style={styles.commuteName}>{commute.name}</Text>
+                {/* Origin and destination */}
+                <View style={styles.routeRow}>
+                  <Ionicons name="location-outline" size={19} color={accent} />
 
-                  <Text style={styles.smallText}>Planned departure</Text>
+                  <Text style={styles.routeText}>
+                    {commute.origin} → {commute.destination}
+                  </Text>
                 </View>
 
-                <Text style={[styles.commuteTime, { color: dark }]}>
-                  {commute.time}
-                </Text>
-              </View>
+                {/* Destination location status */}
+                {hasDestination ? (
+                  <View style={styles.locationStatus}>
+                    <Ionicons
+                      name="checkmark-circle-outline"
+                      size={17}
+                      color={dark}
+                    />
 
-              {/* Origin and destination */}
-              <View style={styles.routeRow}>
-                <Ionicons name="location-outline" size={19} color={accent} />
+                    <Text style={[styles.smallText, { color: dark }]}>
+                      Destination linked
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.locationStatus}>
+                    <Ionicons
+                      name="information-circle-outline"
+                      size={17}
+                      color="#54585A"
+                    />
 
-                <Text style={styles.routeText}>
-                  {commute.origin} → {commute.destination}
-                </Text>
-              </View>
+                    <Text style={styles.smallText}>
+                      Edit to link destination
+                    </Text>
+                  </View>
+                )}
 
-              {/* Recurring weekdays */}
-              <View style={styles.repeatBox}>
-                <Text style={styles.fieldLabel}>Repeat days</Text>
+                {/* Recurring weekdays */}
+                <View style={styles.repeatBox}>
+                  <Text style={styles.fieldLabel}>Repeat days</Text>
 
-                <View
-                  style={styles.repeatRow}
-                  accessible
-                  accessibilityLabel={`Repeats: ${dayLabels(commute.days)}`}
-                >
-                  {WEEKDAYS.map((day) => {
-                    const selected =
-                      Array.isArray(commute.days) &&
-                      commute.days.includes(day.id);
+                  <View
+                    style={styles.repeatRow}
+                    accessible
+                    accessibilityLabel={`Repeats: ${dayLabels(commute.days)}`}
+                  >
+                    {WEEKDAYS.map((day) => {
+                      const selected =
+                        Array.isArray(commute.days) &&
+                        commute.days.includes(day.id);
 
-                    return (
-                      <View
-                        key={day.id}
-                        style={[
-                          styles.repeatChip,
-
-                          selected && {
-                            backgroundColor: tint,
-                          },
-                        ]}
-                      >
-                        <Text
+                      return (
+                        <View
+                          key={day.id}
                           style={[
-                            styles.repeatText,
+                            styles.repeatChip,
 
                             selected && {
-                              color: dark,
-                              fontWeight: "700",
+                              backgroundColor: tint,
                             },
                           ]}
                         >
-                          {day.label}
-                        </Text>
-                      </View>
-                    );
-                  })}
+                          <Text
+                            style={[
+                              styles.repeatText,
+
+                              selected && {
+                                color: dark,
+                                fontWeight: "700",
+                              },
+                            ]}
+                          >
+                            {day.label}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+
+                  <Text style={styles.smallText}>
+                    {dayLabels(commute.days)}
+                  </Text>
                 </View>
 
-                <Text style={styles.smallText}>{dayLabels(commute.days)}</Text>
+                {/* Edit and delete buttons */}
+                <View style={styles.actionsRow}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Edit ${commute.name}`}
+                    onPress={() => editCommute(commute)}
+                    disabled={busy}
+                    style={[
+                      styles.actionButton,
+                      { backgroundColor: tint },
+
+                      busy && styles.dimmed,
+                    ]}
+                  >
+                    <Ionicons name="create-outline" size={18} color={dark} />
+
+                    <Text style={[styles.linkText, { color: dark }]}>Edit</Text>
+                  </Pressable>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Delete ${commute.name}`}
+                    onPress={() => confirmDelete(commute)}
+                    disabled={busy}
+                    style={[
+                      styles.actionButton,
+                      styles.deleteButton,
+
+                      busy && styles.dimmed,
+                    ]}
+                  >
+                    <Ionicons name="trash-outline" size={18} color="#A6192E" />
+
+                    <Text style={styles.deleteText}>
+                      {deletingId === commute.id ? "Deleting..." : "Delete"}
+                    </Text>
+                  </Pressable>
+                </View>
               </View>
-
-              {/* Edit and delete buttons */}
-              <View style={styles.actionsRow}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Edit ${commute.name}`}
-                  onPress={() => editCommute(commute)}
-                  disabled={busy}
-                  style={[
-                    styles.actionButton,
-                    { backgroundColor: tint },
-
-                    busy && styles.dimmed,
-                  ]}
-                >
-                  <Ionicons name="create-outline" size={18} color={dark} />
-
-                  <Text style={[styles.linkText, { color: dark }]}>Edit</Text>
-                </Pressable>
-
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Delete ${commute.name}`}
-                  onPress={() => confirmDelete(commute)}
-                  disabled={busy}
-                  style={[
-                    styles.actionButton,
-                    styles.deleteButton,
-
-                    busy && styles.dimmed,
-                  ]}
-                >
-                  <Ionicons name="trash-outline" size={18} color="#A6192E" />
-
-                  <Text style={styles.deleteText}>
-                    {deletingId === commute.id ? "Deleting..." : "Delete"}
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
-          ))
+            );
+          })
         )}
       </View>
     </ScrollView>
@@ -988,10 +1606,99 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
 
+  helperText: {
+    fontSize: 11,
+    color: "#54585A",
+    lineHeight: 16,
+  },
+
+  // ==========================================
+  // LOCATION SEARCH
+  // ==========================================
+
+  locationInputRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+
+  locationInput: {
+    flex: 1,
+    minWidth: 0,
+  },
+
+  searchButton: {
+    width: 46,
+    height: 46,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  locationAction: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    minHeight: 32,
+  },
+
+  resultsBox: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#D8D8D8",
+    borderRadius: 12,
+    paddingHorizontal: 10,
+  },
+
+  resultsTitle: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#54585A",
+    paddingTop: 10,
+    paddingBottom: 5,
+  },
+
+  resultRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    paddingVertical: 12,
+  },
+
+  resultDivider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: "#D8D8D8",
+  },
+
+  resultName: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#252525",
+  },
+
+  selectedLocation: {
+    padding: 11,
+    borderRadius: 11,
+    gap: 4,
+  },
+
+  clearLocation: {
+    minHeight: 36,
+    justifyContent: "center",
+    alignSelf: "flex-start",
+  },
+
+  locationStatus: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+
   // ==========================================
   // WEEKDAY BUTTONS AND FILTER
   // ==========================================
 
+  // Keep all seven days in the same row.
   daysRow: {
     flexDirection: "row",
     flexWrap: "nowrap",
@@ -1092,17 +1799,16 @@ const styles = StyleSheet.create({
 
   repeatRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
+    flexWrap: "nowrap",
     gap: 4,
   },
 
   repeatChip: {
-    flexGrow: 1,
-    flexBasis: 32,
+    flex: 1,
+    minWidth: 0,
     alignItems: "center",
     borderRadius: 7,
     paddingVertical: 6,
-    paddingHorizontal: 3,
     backgroundColor: "#EAEAEA",
   },
 
