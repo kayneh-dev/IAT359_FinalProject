@@ -1,45 +1,17 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Alert,
-  KeyboardAvoidingView,
-  Linking,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
-
+import {ActivityIndicator, Alert, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,} from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import * as Location from "expo-location";
 
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  getDocs,
-  updateDoc,
-} from "firebase/firestore";
+import {addDoc, collection, deleteDoc, doc, getDocs, updateDoc,} from "firebase/firestore";
 
 import { db, firebase_auth } from "../firebaseConfig";
 import { useThemedStyles } from "../theme";
 import { defaultPreferences, formatTime } from "../units";
 import { getNearbyTranslinkStops, getTranslinkStop } from "../translinkStops";
 import { useSavedStops } from "../savedStops";
-import {
-  DEFAULT_PLACES,
-  PLACE_CATEGORIES,
-  placeIcon,
-  savePlace,
-  removePlace,
-  useSavedPlaces,
-} from "../savedPlaces";
+import {DEFAULT_PLACES, PLACE_CATEGORIES, placeIcon, savePlace, removePlace, useSavedPlaces,} from "../savedPlaces";
 
 // ==========================================
 // THEME COLOURS
@@ -47,9 +19,7 @@ import {
 
 // Match the colours used on HomeScreen.
 
-// ==========================================
-// WEEKDAY DATA
-// ==========================================
+// weekday data
 
 // JavaScript Date uses 0 for Sunday and 1 for Monday.
 const WEEKDAYS = [
@@ -73,9 +43,7 @@ function dayLabels(days) {
     .join(", ");
 }
 
-// ==========================================
-// LOCATION HELPER FUNCTIONS
-// ==========================================
+// location helpers
 
 // Check whether the coordinates are valid.
 function validCoordinates(latitude, longitude) {
@@ -120,9 +88,7 @@ function formatPhotonAddress(properties) {
   return [...new Set(parts.filter(Boolean))].join(", ");
 }
 
-// ==========================================
-// SHARED PHOTON LOCATION SEARCH
-// ==========================================
+// location search using openstreetmap api
 
 async function findPhotonLocations(query) {
   const searchQuery = prepareSearchQuery(query);
@@ -182,9 +148,7 @@ function getSavedLocation(commute, field) {
   };
 }
 
-// ==========================================
-// REUSABLE FORM INPUT COMPONENT
-// ==========================================
+// form components
 
 function FormField({ label, ...props }) {
   const { palette, styles } = useThemedStyles(createStyles);
@@ -203,9 +167,7 @@ function FormField({ label, ...props }) {
   );
 }
 
-// ==========================================
-// REUSABLE LOCATION INPUT COMPONENT
-// ==========================================
+// location input field
 
 // This component is used for both origin and destination.
 function LocationField({
@@ -379,9 +341,7 @@ function LocationField({
   );
 }
 
-// ==========================================
-// SAVED PLACE PICKER / MANAGEMENT
-// ==========================================
+// saved place picker
 
 // Both From and To use the same compact picker. The built-in campuses
 // remain selectable even if the personal Firestore collection is empty.
@@ -640,9 +600,7 @@ function SavedPlacesPanel({
   );
 }
 
-// ==========================================
-// ADD / EDIT SAVED PLACE MODAL
-// ==========================================
+// add or edit a saved place
 
 // Keep the editor's state separate from the commute form. Opening it
 // from a selected origin or destination does not clear the commute.
@@ -899,9 +857,7 @@ function SavedPlaceEditor({ uid, initial, onClose, accent, dark, tint }) {
   );
 }
 
-// ==========================================
-// BOARDING STOP SELECTION
-// ==========================================
+// boarding stop input field
 
 // Split the routes stored in the bundled GTFS lookup file.
 function getStopRoutes(stop) {
@@ -1267,9 +1223,7 @@ function BoardingStopField({
   );
 }
 
-// ==========================================
-// SCHEDULE SCREEN
-// ==========================================
+// schedule screen
 
 export default function ScheduleScreen({ color, preferences = defaultPreferences }) {
   const { palette, styles } = useThemedStyles(createStyles);
@@ -1386,10 +1340,6 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     }, [loadCommutes]),
   );
 
-  // ==========================================
-  // FORM MANAGEMENT
-  // ==========================================
-
   function clearLocationResults() {
     setLocationResults({
       field: null,
@@ -1447,13 +1397,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     );
   }
 
-  // ==========================================
-  // LOCATION INPUT MANAGEMENT
-  // ==========================================
-
-  // ==========================================
-  // PERSONAL SAVED PLACES
-  // ==========================================
+// saved place editor
 
   function openPlaceEditor(place = null) {
     if (busy || !uid) return;
@@ -1599,9 +1543,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     clearLocationResults();
   }
 
-  // ==========================================
-  // LOCATION SEARCH / PHOTON API
-  // ==========================================
+// location search
 
   // Search for a place name or address using
   // Photon and OpenStreetMap data.
@@ -1636,9 +1578,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     }
   }
 
-  // ==========================================
-  // CURRENT LOCATION / GPS
-  // ==========================================
+// current location
 
   // Expo Location is still used to access native GPS.
   // Photon is only used for manual location searches.
@@ -1697,9 +1637,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     }
   }
 
-  // ==========================================
-  // CREATE AND UPDATE COMMUTES
-  // ==========================================
+  //create and update commutes
 
   async function saveCommute() {
     if (busy || loading) return;
@@ -1850,9 +1788,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     }
   }
 
-  // ==========================================
-  // EDIT COMMUTE
-  // ==========================================
+// edit commute
 
   function editCommute(commute) {
     // Fill the form with the existing commute data.
@@ -1884,9 +1820,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     });
   }
 
-  // ==========================================
-  // DELETE COMMUTE
-  // ==========================================
+// delete commute
 
   // Ask for confirmation before deleting.
   function confirmDelete(commute) {
@@ -1928,9 +1862,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     }
   }
 
-  // ==========================================
-  // WEEKDAY FILTERING
-  // ==========================================
+// filter by weekday
 
   // Filter the array already retrieved from Firestore.
   // No additional database request is required.
@@ -1944,9 +1876,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
 
   const selectedDay = WEEKDAYS.find((day) => day.id === filterDay);
 
-  // ==========================================
-  // USER INTERFACE
-  // ==========================================
+// ui
 
   return (
     <>
@@ -2579,15 +2509,10 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
   );
 }
 
-// ==========================================
-// STYLES
-// ==========================================
+// styles
 
 function createStyles(palette) {
   return StyleSheet.create({
-    // ==========================================
-    // SAVED PLACES
-    // ==========================================
 
     placeToggle: {
       flexDirection: "row",
@@ -2656,10 +2581,6 @@ function createStyles(palette) {
       paddingBottom: 36,
     },
 
-    // ==========================================
-    // HEADER
-    // ==========================================
-
     header: {
       paddingTop: 64,
       paddingHorizontal: 20,
@@ -2676,10 +2597,6 @@ function createStyles(palette) {
       color: palette.muted,
       marginTop: 5,
     },
-
-    // ==========================================
-    // MAIN DASHBOARD
-    // ==========================================
 
     dashboard: {
       paddingHorizontal: 20,
@@ -2719,9 +2636,6 @@ function createStyles(palette) {
       marginTop: 3,
     },
 
-    // ==========================================
-    // PRIMARY BUTTONS
-    // ==========================================
 
     primaryButton: {
       minHeight: 52,
@@ -2749,10 +2663,6 @@ function createStyles(palette) {
       alignItems: "center",
       justifyContent: "center",
     },
-
-    // ==========================================
-    // FORM INPUTS
-    // ==========================================
 
     field: {
       gap: 6,
@@ -2782,9 +2692,6 @@ function createStyles(palette) {
       lineHeight: 16,
     },
 
-    // ==========================================
-    // LOCATION SEARCH
-    // ==========================================
 
     locationInputRow: {
       flexDirection: "row",
@@ -2864,9 +2771,6 @@ function createStyles(palette) {
       gap: 5,
     },
 
-    // ==========================================
-    // BOARDING STOP AND ROUTE SELECTION
-    // ==========================================
 
     boardingSection: {
       borderTopWidth: StyleSheet.hairlineWidth,
@@ -2891,10 +2795,6 @@ function createStyles(palette) {
       borderColor: palette.border,
       borderRadius: 10,
     },
-
-    // ==========================================
-    // WEEKDAY BUTTONS AND FILTER
-    // ==========================================
 
     // Keep all seven days in the same row.
     daysRow: {
@@ -2941,9 +2841,6 @@ function createStyles(palette) {
       borderRadius: 22,
     },
 
-    // ==========================================
-    // SAVED COMMUTE CARDS
-    // ==========================================
 
     commuteHeader: {
       flexDirection: "row",
@@ -2984,9 +2881,6 @@ function createStyles(palette) {
       fontSize: 14,
     },
 
-    // ==========================================
-    // RECURRING WEEKDAY INDICATORS
-    // ==========================================
 
     repeatBox: {
       backgroundColor: palette.surfaceAlt,
@@ -3015,9 +2909,6 @@ function createStyles(palette) {
       color: palette.muted,
     },
 
-    // ==========================================
-    // EDIT AND DELETE BUTTONS
-    // ==========================================
 
     actionsRow: {
       flexDirection: "row",
@@ -3054,9 +2945,6 @@ function createStyles(palette) {
       color: palette.danger,
     },
 
-    // ==========================================
-    // LOADING, EMPTY, AND ERROR STATES
-    // ==========================================
 
     emptyCard: {
       backgroundColor: palette.surface,

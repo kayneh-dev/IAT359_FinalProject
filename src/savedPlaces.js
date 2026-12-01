@@ -10,9 +10,7 @@ import {
 } from "firebase/firestore";
 import { db } from "./firebaseConfig";
 
-// ==========================================
-// DEFAULT SFU LOCATIONS
-// ==========================================
+// default sfu locations
 
 // The campus addresses come from SFU's official campus information:
 // https://www.sfu.ca/students/enrolment-services/exams/study-spaces/building-and-locations.html
@@ -22,6 +20,7 @@ import { db } from "./firebaseConfig";
 // Surrey: https://mapcarta.com/N384252960
 // Vancouver: https://mapcarta.com/W143682595
 // These shortcuts are bundled locally and never written to Firestore.
+
 export const DEFAULT_PLACES = [
   {
     id: "campus-burnaby",
@@ -64,9 +63,7 @@ export function placeIcon(category) {
   );
 }
 
-// ==========================================
-// PERSONAL SAVED PLACE DATA
-// ==========================================
+// personal saved places
 
 function savedPlacesCollection(uid) {
   if (!uid) throw new Error("Please sign in first.");
@@ -119,9 +116,7 @@ export async function removePlace(uid, id) {
   await deleteDoc(doc(savedPlacesCollection(uid), id));
 }
 
-// ==========================================
-// FIRESTORE LISTENER / CUSTOM HOOK
-// ==========================================
+// firestore sub hook
 
 export function useSavedPlaces(uid) {
   const [result, setResult] = useState({

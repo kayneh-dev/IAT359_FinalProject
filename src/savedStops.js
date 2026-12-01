@@ -11,9 +11,7 @@ import {
 import { db } from "./firebaseConfig";
 import { getTranslinkStop } from "./translinkStops";
 
-// ==========================================
-// SHARED SAVED STOP DATA
-// ==========================================
+// saved stop data
 
 // Map and Schedule must use the same authenticated user's collection.
 function favouritesCollection(uid) {
@@ -39,9 +37,7 @@ export function readSavedStop(snapshot) {
   };
 }
 
-// ==========================================
-// FIRESTORE CRUD
-// ==========================================
+// firestore create update delete
 
 export async function saveFavourite(
   uid,
@@ -76,9 +72,7 @@ export async function removeFavourite(uid, id) {
   await deleteDoc(doc(favouritesCollection(uid), id));
 }
 
-// ==========================================
-// SHARED FIRESTORE LISTENER
-// ==========================================
+// firestore sub hook
 
 // Both screens use this hook. Firestore updates the list after saves,
 // edits and deletes, including when the user switches between tabs.

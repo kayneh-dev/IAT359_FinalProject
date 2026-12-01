@@ -1,16 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import {
-  AccessibilityInfo,
-  ActivityIndicator,
-  Animated,
-  AppState,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
-
+import {AccessibilityInfo, ActivityIndicator, Animated, AppState, Pressable, ScrollView, StyleSheet, Text, View,} from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
@@ -20,30 +9,10 @@ import { db, firebase_auth } from "../firebaseConfig";
 import { useThemedStyles } from "../theme";
 import * as Location from "expo-location";
 import { cities, findClosestCity } from "../cities";
-import {
-  defaultPreferences,
-  formatTemperature,
-  formatWind,
-  formatTime,
-  formatTimestamp,
-} from "../units";
+import {defaultPreferences, formatTemperature, formatWind, formatTime, formatTimestamp,} from "../units";
 import * as Battery from "expo-battery";
 import { getTranslinkStop } from "../translinkStops";
-import {
-  fetchTranslinkFeed,
-  getUpcomingDepartures,
-} from "../translinkRealtime";
-
-// ==========================================
-// THEME COLOURS
-// ==========================================
-
-// Keep the existing Settings themes.
-// The default palette uses the official SFU colours.
-
-// ==========================================
-// REUSABLE UI COMPONENTS
-// ==========================================
+import {fetchTranslinkFeed, getUpcomingDepartures,} from "../translinkRealtime";
 
 // Compact inline weather measurement, without a separate metric box.
 function WeatherMetric({ label, value, icon, accent }) {
@@ -58,10 +27,7 @@ function WeatherMetric({ label, value, icon, accent }) {
   );
 }
 
-// ==========================================
-// WEATHER API
-// ==========================================
-
+// weather api
 // Manual cities use reference coordinates; Auto uses the device coordinates.
 const WEATHER_URL =
   "https://api.open-meteo.com/v1/forecast" +
@@ -290,9 +256,7 @@ function weatherAdvice(weather) {
   return "Check the weather before heading out.";
 }
 
-// ==========================================
-// COMMUTE DATE AND TIME LOGIC
-// ==========================================
+// commute date and time
 
 // Find the next occurrence of a recurring commute.
 // The calculation uses the device's local time.
@@ -397,10 +361,7 @@ function LiveDeparturesCard({
   const expansionKey = JSON.stringify([commute.id, stopId, preferredRoute]);
   const expanded = expandedKey === expansionKey;
 
-  // ==========================================
-  // NATIVE BATTERY AND APP STATE
-  // ==========================================
-
+// native battery and app state
   useFocusEffect(
     useCallback(() => {
       let active = true;
@@ -431,10 +392,7 @@ function LiveDeparturesCard({
     }, []),
   );
 
-  // ==========================================
-  // FETCH LIVE TRANSIT ESTIMATES
-  // ==========================================
-
+// live transit estimates
   useFocusEffect(
     useCallback(() => {
       if (!stopId || invalidRoute || appState !== "active") return;
@@ -686,10 +644,7 @@ function LiveDeparturesCard({
     </View>
   );
 }
-
-// ==========================================
-// CURRENT WEATHER CARD UI
-// ==========================================
+// weather card ui
 
 // Display current city weather using the existing unit preferences.
 function WeatherCard({
@@ -710,9 +665,7 @@ function WeatherCard({
   const showWeather = Boolean(weather && !weatherLoading && !weatherError);
   const weatherDisplay = getWeatherDisplay(weather?.weather_code);
 
-  // ==========================================
-  // WEATHER ICON ANIMATION
-  // ==========================================
+// weather icon with animation
 
   useFocusEffect(
     useCallback(() => {
@@ -874,9 +827,7 @@ function WeatherCard({
   );
 }
 
-// ==========================================
-// CURRENT CITY WEATHER (TEAMMATE FEATURE)
-// ==========================================
+// current cities weather
 
 function CurrentWeatherCard({
   preferences,
@@ -1009,9 +960,7 @@ export default function HomeScreen({
   // Used to trigger a manual refresh.
   const [refreshNumber, setRefreshNumber] = useState(0);
 
-  // ==========================================
-  // RETRIEVE COMMUTES FROM FIRESTORE
-  // ==========================================
+// commutes from firestore
 
   // Reload commute information whenever Home
   // becomes active or the refresh button is pressed.
@@ -1081,9 +1030,7 @@ export default function HomeScreen({
     }, [uid, refreshNumber]),
   );
 
-  // ==========================================
-  // CALCULATE UPCOMING COMMUTES
-  // ==========================================
+// calculate next departure
 
   // Calculate the next departure for every saved commute.
   const upcoming = useMemo(() => {
@@ -1108,18 +1055,12 @@ export default function HomeScreen({
   // The first item is the next planned commute.
   const next = upcoming[0];
 
-  // ==========================================
-  // PERSONALIZED GREETING
-  // ==========================================
+// greeting based on time of day
 
   const hour = now.getHours();
 
   const greeting =
     hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
-
-  // ==========================================
-  // ACTIVE COLOUR THEME
-  // ==========================================
 
   const { accent, dark, tint } = palette;
 
@@ -1132,9 +1073,7 @@ export default function HomeScreen({
     setRefreshNumber((value) => value + 1);
   }
 
-  // ==========================================
-  // USER INTERFACE
-  // ==========================================
+// ui
 
   return (
     <ScrollView style={styles.screen}>
@@ -1429,9 +1368,7 @@ export default function HomeScreen({
   );
 }
 
-// ==========================================
-// STYLES
-// ==========================================
+//styles
 
 function createStyles(palette) {
   return StyleSheet.create({
@@ -1439,10 +1376,6 @@ function createStyles(palette) {
       flex: 1,
       backgroundColor: palette.background,
     },
-
-    // ==========================================
-    // HEADER
-    // ==========================================
 
     header: {
       flexDirection: "row",
@@ -1475,9 +1408,6 @@ function createStyles(palette) {
       opacity: 0.68,
     },
 
-    // ==========================================
-    // MAIN DASHBOARD
-    // ==========================================
 
     dashboard: {
       paddingHorizontal: 16,
@@ -1485,10 +1415,6 @@ function createStyles(palette) {
       paddingBottom: 28,
       gap: 12,
     },
-
-    // ==========================================
-    // NEXT COMMUTE CARD
-    // ==========================================
 
     heroCard: {
       borderRadius: 18,
@@ -1597,9 +1523,6 @@ function createStyles(palette) {
       textDecorationLine: "underline",
     },
 
-    // ==========================================
-    // GENERAL CARD AND SECTION STYLES
-    // ==========================================
 
     card: {
       backgroundColor: palette.surface,
@@ -1633,10 +1556,6 @@ function createStyles(palette) {
       color: palette.muted,
       marginTop: 2,
     },
-
-    // ==========================================
-    // LIVE TRANSIT CARD
-    // ==========================================
 
     stopHeader: {
       flexDirection: "row",
@@ -1716,9 +1635,6 @@ function createStyles(palette) {
       paddingHorizontal: 4,
     },
 
-    // ==========================================
-    // CURRENT WEATHER CARD
-    // ==========================================
 
     weatherHeader: {
       flexDirection: "row",
@@ -1828,10 +1744,6 @@ function createStyles(palette) {
       marginTop: 5,
     },
 
-    // ==========================================
-    // ACTION LINKS
-    // ==========================================
-
     viewAll: {
       flexDirection: "row",
       alignItems: "center",
@@ -1851,10 +1763,6 @@ function createStyles(palette) {
       alignSelf: "flex-start",
       justifyContent: "center",
     },
-
-    // ==========================================
-    // UPCOMING COMMUTES LIST
-    // ==========================================
 
     listCard: {
       backgroundColor: palette.surface,
@@ -1947,9 +1855,6 @@ function createStyles(palette) {
       color: palette.text,
     },
 
-    // ==========================================
-    // EMPTY AND ERROR STATES
-    // ==========================================
 
     emptyText: {
       color: palette.muted,

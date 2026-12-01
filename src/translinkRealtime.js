@@ -7,9 +7,7 @@ const { FeedMessage, TripDescriptor, TripUpdate } =
 const tripStatus = TripDescriptor.ScheduleRelationship;
 const stopStatus = TripUpdate.StopTimeUpdate.ScheduleRelationship;
 
-// ==========================================
-// FETCH AND DECODE TRANSLINK DATA
-// ==========================================
+// fetch translink feed and decode
 
 export async function fetchTranslinkFeed(endpoint, signal) {
   const key = process.env.EXPO_PUBLIC_TRANSLINK_KEY?.trim();
@@ -31,9 +29,7 @@ export async function fetchTranslinkFeed(endpoint, signal) {
   return FeedMessage.decode(new Uint8Array(buffer));
 }
 
-// ==========================================
-// PROCESS UPCOMING TRANSIT ESTIMATES
-// ==========================================
+// upcoming arrivals and departures
 
 // GTFS timestamps are Unix seconds, sometimes represented as Long objects.
 function eventTime(event) {

@@ -3,19 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as ImagePicker from "expo-image-picker";
 import { Directory, File, Paths } from "expo-file-system";
-import {
-  ActivityIndicator,
-  Alert,
-  Image,
-  Linking,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  View,
-} from "react-native";
+import {ActivityIndicator, Alert, Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View,} from "react-native";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { firebase_auth } from "../firebaseConfig";
@@ -23,9 +11,7 @@ import { themes, useThemedStyles } from "../theme";
 import { cities } from "../cities";
 import { defaultPreferences } from "../units";
 
-// ==========================================
-// REUSABLE PREFERENCE ROW
-// ==========================================
+// preference selection row
 
 function OptionRow({ label, icon, options, selected, onSelect }) {
   const { palette, styles } = useThemedStyles(createStyles);
@@ -79,9 +65,7 @@ function openSource(url) {
   );
 }
 
-// ==========================================
-// LOCAL PROFILE PHOTO STORAGE
-// ==========================================
+// local storage for profile photos
 
 // Store a small filename in AsyncStorage, not the full image.
 // Each signed-in account has its own photo on this device.
@@ -165,9 +149,7 @@ async function removeProfilePhoto(uid) {
   deletePhotoFile(savedPhotoFile(uid, filename));
 }
 
-// ==========================================
-// PROFILE CARD / CAMERA AND GALLERY
-// ==========================================
+// profile card with photo, name, email, and options to change
 
 function ProfileCard({ user, onChangeName }) {
   const { palette, styles } = useThemedStyles(createStyles);
@@ -391,9 +373,7 @@ function ProfileCard({ user, onChangeName }) {
   );
 }
 
-// ==========================================
-// SETTINGS SCREEN
-// ==========================================
+// settings
 
 export default function SettingsScreen({
   themeKey,
@@ -734,9 +714,7 @@ export default function SettingsScreen({
   );
 }
 
-// ==========================================
-// SHARED LIGHT AND DARK STYLES
-// ==========================================
+// light and dark theme styles
 
 function createStyles(palette) {
   return StyleSheet.create({

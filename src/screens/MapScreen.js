@@ -2,23 +2,9 @@ import * as Location from "expo-location";
 import * as Battery from "expo-battery";
 import { useIsFocused } from "@react-navigation/native";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Alert,
-  AppState,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import {ActivityIndicator, Alert, AppState, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,} from "react-native";
 import MapView, { Marker } from "react-native-maps";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
-
 import { firebase_auth } from "../firebaseConfig";
 import { useThemedStyles } from "../theme";
 import { defaultPreferences, formatTimestamp } from "../units";
@@ -27,9 +13,7 @@ import { fetchTranslinkFeed, getUpcomingArrivals } from "../translinkRealtime";
 import { getNearbyTranslinkStops, getTranslinkStop } from "../translinkStops";
 import { useSavedStops, saveFavourite, removeFavourite } from "../savedStops";
 
-// ==========================================
-// THEME COLOURS AND HELPER FUNCTIONS
-// ==========================================
+// theme colors and helper
 
 // Default map area when the user's GPS is unavailable.
 // This is a map centre, not the user's actual location.
@@ -61,9 +45,7 @@ function isSameStop(first, second) {
   );
 }
 
-// ==========================================
-// REUSABLE TRANSIT POLLING HOOK
-// ==========================================
+//transit polling
 
 // Wait until a request finishes before starting the next one.
 // This avoids overlapping downloads, and stops polling when the tab is inactive.
@@ -116,9 +98,7 @@ function useTransitPolling(enabled, endpoint, interval, onFeed, onError) {
   }, [enabled, endpoint, interval, onFeed, onError]);
 }
 
-// ==========================================
-// MAP SCREEN
-// ==========================================
+// map screen
 
 export default function MapScreen({ color, preferences = defaultPreferences }) {
   const { palette, styles } = useThemedStyles(createStyles);
@@ -170,9 +150,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
   const writeLock = useRef(false);
   const busy = saving || deletingId !== null;
 
-  // ==========================================
-  // NATIVE GPS AND NEARBY STOPS
-  // ==========================================
+// native gps and nearby stops
 
   const updateLocation = useCallback(async () => {
     if (locatingRef.current) return;
@@ -233,9 +211,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
     };
   }, [updateLocation]);
 
-  // ==========================================
-  // BATTERY AND APPLICATION STATE
-  // ==========================================
+// battery and app state
 
   useEffect(() => {
     let active = true;
@@ -266,9 +242,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
     return () => clearInterval(timer);
   }, [activeScreen, stopId]);
 
-  // ==========================================
-  // LIVE BUS POSITIONS
-  // ==========================================
+// live vehicle positions
 
   const lat = currentLocation?.coords.latitude;
   const lng = currentLocation?.coords.longitude;
@@ -325,9 +299,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
     handleBusError,
   );
 
-  // ==========================================
-  // LIVE ARRIVALS FOR THE SELECTED STOP
-  // ==========================================
+  // live arrivals
 
   const readArrivals = useCallback(
     (feed) => {
@@ -362,9 +334,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
     handleArrivalError,
   );
 
-  // ==========================================
-  // SAVED STOP MANAGEMENT
-  // ==========================================
+// saved stops
 
   function showFavourite(fav) {
     if (validCoordinates(fav.lat, fav.lng)) {
@@ -468,9 +438,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
   const officialName =
     officialSelected?.name || selectedStop?.name || "Bus stop";
 
-  // ==========================================
-  // USER INTERFACE
-  // ==========================================
+    //ui
 
   return (
     <View style={styles.container}>
@@ -1057,9 +1025,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
   );
 }
 
-// ==========================================
-// STYLES
-// ==========================================
+// styles
 
 function createStyles(palette) {
   return StyleSheet.create({
