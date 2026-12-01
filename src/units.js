@@ -2,6 +2,8 @@ export const defaultPreferences = {
   tempUnit: "C",
   windUnit: "km/h",
   timeFormat: "24h",
+  // "Auto" = closest city to your location
+  city: "Auto",
 };
 
 // weather api gives celsius

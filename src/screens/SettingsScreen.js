@@ -2,6 +2,7 @@ import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { firebase_auth } from "../firebaseConfig";
 import { themes } from "../theme";
+import { cities } from "../cities";
 
 // one preference row, selected option uses theme color
 function OptionRow({ label, options, selected, color, onSelect }) {
@@ -110,6 +111,38 @@ export default function SettingsScreen({
           onSelect={(value) => changePreference("timeFormat", value)}
         />
       </View>
+
+      <Text style={styles.section}>Weather city</Text>
+      <View style={[styles.card, styles.cityList]}>
+        <Pressable
+          onPress={() => changePreference("city", "Auto")}
+          style={[
+            styles.optionButton,
+            preferences.city === "Auto" && { backgroundColor: color, borderColor: color },
+          ]}
+        >
+          <Text style={[styles.optionText, preferences.city === "Auto" && styles.optionTextSelected]}>
+            Use my location
+          </Text>
+        </Pressable>
+        {cities.map((city) => {
+          const isSelected = city.name === preferences.city;
+          return (
+            <Pressable
+              key={city.name}
+              onPress={() => changePreference("city", city.name)}
+              style={[
+                styles.optionButton,
+                isSelected && { backgroundColor: color, borderColor: color },
+              ]}
+            >
+              <Text style={[styles.optionText, isSelected && styles.optionTextSelected]}>
+                {city.name}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
     </ScrollView>
   );
 }
@@ -178,6 +211,11 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 16,
+  },
+  cityList: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
   },
   optionRow: {
     flexDirection: "row",

@@ -10,10 +10,12 @@ import {
   View,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import * as Location from "expo-location";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { collection, getDocs } from "firebase/firestore";
 import { db, firebase_auth } from "../firebaseConfig";
 import { themes } from "../theme";
+import { cities, findClosestCity } from "../cities";
 import { formatTemperature, formatTime, formatWind } from "../units";
 
 // ==========================================
@@ -80,8 +82,7 @@ function QuickAction({ title, icon, onPress, accent, tint }) {
 
 const WEATHER_URL =
   "https://api.open-meteo.com/v1/forecast" +
-  "?latitude=49.2827&longitude=-123.1207" +
-  "&current=temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m" +
+  "?current=temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m" +
   "&timezone=America%2FVancouver";
 
 // Convert weather codes into readable labels and icons.
@@ -218,6 +219,25 @@ function dateLabel(date, now) {
 // HOME SCREEN
 // ==========================================
 
+async function getClosestCity() {
+  try {
+    const { status } = await Location.requestForegroundPermissionsAsync();
+    if (status !== "granted") {
+      return "Vancouver";
+    }
+
+    const location = await Location.getCurrentPositionAsync({});
+    const closest = findClosestCity(
+      location.coords.latitude,
+      location.coords.longitude,
+    );
+    return closest || "Vancouver";
+  } catch (error) {
+    console.log("Location failed:", error.message);
+    return "Vancouver";
+  }
+}
+
 export default function HomeScreen({ navigation, color, preferences }) {
   const user = firebase_auth.currentUser;
   const uid = user?.uid;
@@ -227,6 +247,7 @@ export default function HomeScreen({ navigation, color, preferences }) {
   // State management
   const [commutes, setCommutes] = useState([]);
   const [weather, setWeather] = useState(null);
+  const [weatherCity, setWeatherCity] = useState("Local");
 
   const [loading, setLoading] = useState(true);
   const [weatherLoading, setWeatherLoading] = useState(true);
@@ -299,7 +320,19 @@ export default function HomeScreen({ navigation, color, preferences }) {
         setWeatherError("");
 
         try {
-          const response = await fetch(WEATHER_URL);
+          // city picked in settings, or the closest one
+          let cityName = preferences.city;
+          if (cityName === "Auto") {
+            cityName = await getClosestCity();
+          }
+          if (active) setWeatherCity(cityName);
+
+          // coordinates of that city
+          const city = cities.find((item) => item.name === cityName);
+          const url =
+            WEATHER_URL + "&latitude=" + city.lat + "&longitude=" + city.lng;
+
+          const response = await fetch(url);
 
           if (!response.ok)
             throw new Error("Weather server returned " + response.status);
@@ -332,7 +365,7 @@ export default function HomeScreen({ navigation, color, preferences }) {
         active = false;
         clearInterval(timer);
       };
-    }, [uid, refreshNumber]),
+    }, [uid, refreshNumber, preferences.city]),
   );
 
   // ==========================================
@@ -534,7 +567,7 @@ export default function HomeScreen({ navigation, color, preferences }) {
           <View style={styles.sectionHeader}>
             <View style={styles.sectionHeading}>
               <Text accessibilityRole="header" style={styles.sectionTitle}>
-                Vancouver weather
+                {weatherCity} weather
               </Text>
 
               <Text style={styles.smallText}>Current conditions</Text>
