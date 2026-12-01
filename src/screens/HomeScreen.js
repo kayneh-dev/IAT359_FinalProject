@@ -12,6 +12,7 @@ import {
 } from "react-native";
 
 import { useFocusEffect } from "@react-navigation/native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { collection, getDocs } from "firebase/firestore";
 
@@ -63,45 +64,15 @@ const homePalettes = {
 // REUSABLE UI COMPONENTS
 // ==========================================
 
-// Round weather values and handle missing data.
-function formatWeatherValue(value, suffix) {
-  return Number.isFinite(value)
-    ? `${Math.round(value)}${suffix}`
-    : "Unavailable";
-}
-
-// Display individual weather measurements.
+// Compact inline weather measurement, without a separate metric box.
 function WeatherMetric({ label, value, icon, accent }) {
   return (
     <View style={styles.metric}>
-      <Ionicons name={icon} size={19} color={accent} />
-
-      <View style={styles.metricDetails}>
-        <Text style={styles.metricLabel}>{label}</Text>
-
-        <Text style={styles.metricValue}>{value}</Text>
-      </View>
+      <Ionicons name={icon} size={16} color={accent} />
+      <Text style={styles.metricText}>
+        {label} <Text style={styles.metricValue}>{value}</Text>
+      </Text>
     </View>
-  );
-}
-
-// Reusable navigation shortcut.
-function QuickAction({ title, icon, onPress, accent, tint }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={title}
-      onPress={onPress}
-      style={({ pressed }) => [styles.quickAction, pressed && styles.pressed]}
-    >
-      <View style={[styles.quickIcon, { backgroundColor: tint }]}>
-        <Ionicons name={icon} size={21} color={accent} />
-      </View>
-
-      <Text style={styles.quickTitle}>{title}</Text>
-
-      <Ionicons name="chevron-forward" size={16} color="#54585A" />
-    </Pressable>
   );
 }
 
@@ -119,38 +90,75 @@ const WEATHER_URL =
 // Vancouver is a clearly identified fallback, not a detected location.
 async function resolveWeatherCity(preferredCity) {
   const fallback = cities.find((city) => city.name === "Vancouver");
+
+  // Manual city selection
   if (preferredCity !== "Auto") {
     const selected = cities.find((city) => city.name === preferredCity);
+
     return selected
-      ? { city: selected, description: "City selected in Settings" }
-      : { city: fallback, description: "City unavailable; Vancouver fallback" };
+      ? { city: selected, description: "" }
+      : {
+          city: fallback,
+          description: "Selected city unavailable · fallback",
+        };
   }
 
+  // Automatic location detection
   try {
     const { status } = await Location.requestForegroundPermissionsAsync();
+
     if (status !== "granted") {
       return {
         city: fallback,
-        description: "Location permission denied; Vancouver fallback",
+        description: "Location denied · fallback",
       };
     }
+
+    // Retrieve the device's current coordinates
     const position = await Location.getCurrentPositionAsync({
       accuracy: Location.Accuracy.Balanced,
     });
+
     const { latitude, longitude } = position.coords;
-    const name = validCoordinates(latitude, longitude)
-      ? findClosestCity(latitude, longitude)
-      : null;
-    const closest = cities.find((city) => city.name === name);
-    if (closest) return { city: closest, description: "Nearest city · Auto" };
+
+    if (!validCoordinates(latitude, longitude)) {
+      throw new Error("Invalid location coordinates");
+    }
+
+    // Convert GPS coordinates into a city name
+    let cityName = "";
+
+    try {
+      const addresses = await Location.reverseGeocodeAsync({
+        latitude,
+        longitude,
+      });
+
+      cityName = addresses[0]?.city?.trim() || "";
+    } catch {
+      // Weather can still load if reverse geocoding fails.
+    }
+
+    // Use the nearest city only as a backup label
+    if (!cityName) {
+      const nearestCity = findClosestCity(latitude, longitude);
+
+      cityName = nearestCity ? `Near ${nearestCity}` : "Current location";
+    }
+
+    // Retrieve weather using the device's coordinates
     return {
-      city: fallback,
-      description: "No nearby city found; Vancouver fallback",
+      city: {
+        name: cityName,
+        lat: latitude,
+        lng: longitude,
+      },
+      description: "",
     };
   } catch {
     return {
       city: fallback,
-      description: "Location unavailable; Vancouver fallback",
+      description: "Location unavailable · fallback",
     };
   }
 }
@@ -160,11 +168,10 @@ function getCurrentWeatherUrl(city) {
 }
 
 // ==========================================
-// WEATHER FORECAST HELPER FUNCTIONS
+// LOCATION VALIDATION
 // ==========================================
 
-// Check whether the saved geographic coordinates are valid.
-// Older commute documents may not contain coordinates.
+// Validate the GPS coordinates used for automatic city detection.
 function validCoordinates(latitude, longitude) {
   return (
     Number.isFinite(latitude) &&
@@ -173,91 +180,6 @@ function validCoordinates(latitude, longitude) {
     latitude <= 90 &&
     longitude >= -180 &&
     longitude <= 180
-  );
-}
-
-// Open-Meteo provides forecasts in hourly intervals.
-// Round the departure time to the nearest hour.
-//
-// For example:
-// 08:15 becomes 08:00
-// 08:30 becomes 09:00
-// 08:45 becomes 09:00
-//
-// Convert the time into a Unix timestamp so that
-// we can compare it with the API response.
-function getForecastTimestamp(departure) {
-  return Math.round(departure.getTime() / 3600000) * 3600;
-}
-
-// Create a weather API URL using the selected
-// destination's latitude and longitude.
-function getForecastUrl(latitude, longitude) {
-  return (
-    "https://api.open-meteo.com/v1/forecast" +
-    "?latitude=" +
-    latitude +
-    "&longitude=" +
-    longitude +
-    "&hourly=temperature_2m,apparent_temperature,precipitation_probability,weather_code,wind_speed_10m" +
-    "&timezone=GMT" +
-    "&timeformat=unixtime" +
-    "&forecast_days=9"
-  );
-}
-
-// Retrieve the weather forecast for a specific hour.
-//
-// Open-Meteo returns hourly information in arrays.
-// Each index corresponds to the same forecast time.
-function readHourlyForecast(data, timestamp) {
-  const hourly = data.hourly;
-
-  // Check whether hourly forecast data exists.
-  if (!Array.isArray(hourly?.time)) {
-    throw new Error("Hourly forecast is missing");
-  }
-
-  // Find the index that matches the requested time.
-  const index = hourly.time.indexOf(timestamp);
-
-  if (index === -1) {
-    throw new Error("Forecast for the requested time is unavailable");
-  }
-
-  // Retrieve each weather measurement using
-  // the same index from the corresponding array.
-  const weather = {
-    temperature_2m: hourly.temperature_2m?.[index],
-
-    apparent_temperature: hourly.apparent_temperature?.[index],
-
-    precipitation_probability: hourly.precipitation_probability?.[index],
-
-    weather_code: hourly.weather_code?.[index],
-
-    wind_speed_10m: hourly.wind_speed_10m?.[index],
-  };
-
-  // Make sure the temperature is available.
-  if (!Number.isFinite(weather.temperature_2m)) {
-    throw new Error("Temperature forecast is unavailable");
-  }
-
-  return weather;
-}
-
-// Convert the forecast timestamp into readable text.
-//
-// Example:
-// Tomorrow · 09:00 forecast
-function forecastLabel(timestamp, now, timeFormat) {
-  const date = new Date(timestamp * 1000);
-  return (
-    dateLabel(date, now) +
-    " · " +
-    formatTimestamp(date.getTime(), timeFormat) +
-    " forecast"
   );
 }
 
@@ -353,7 +275,7 @@ function weatherAdvice(weather) {
 
   // Thunderstorms
   if (code >= 95) {
-    return "Check for weather alerts before heading out.";
+    return "Check weather alerts.";
   }
 
   // Freezing rain or drizzle
@@ -368,24 +290,19 @@ function weatherAdvice(weather) {
 
   // Fog
   if (code === 45 || code === 48) {
-    return "Be careful around traffic in fog.";
+    return "Take extra care in fog.";
   }
 
-  // Rain conditions or high precipitation probability
-  if (
-    (code >= 51 && code <= 67) ||
-    (code >= 80 && code <= 82) ||
-    (Number.isFinite(weather.precipitation_probability) &&
-      weather.precipitation_probability >= 60)
-  ) {
+  // Rain conditions
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
     return cold
-      ? "Consider bringing an umbrella and a warm jacket."
-      : "Consider bringing an umbrella or rain jacket.";
+      ? "Bring an umbrella and warm jacket."
+      : "Bring an umbrella or rain jacket.";
   }
 
   // Cold weather
   if (cold) {
-    return "Consider wearing a warm jacket.";
+    return "Wear a warm jacket.";
   }
 
   return "Check the weather before heading out.";
@@ -490,6 +407,12 @@ function LiveDeparturesCard({
   const [result, setResult] = useState(null);
   const [appState, setAppState] = useState(AppState.currentState ?? "active");
   const batteryLevel = useRef(1);
+
+  // Show the next two predictions first; expand to see all available buses.
+  // Keep the expansion tied to the current stop and route.
+  const [expandedKey, setExpandedKey] = useState(null);
+  const expansionKey = JSON.stringify([commute.id, stopId, preferredRoute]);
+  const expanded = expandedKey === expansionKey;
 
   // ==========================================
   // NATIVE BATTERY AND APP STATE
@@ -615,8 +538,17 @@ function LiveDeparturesCard({
     (item) => item.time >= currentTime,
   );
 
+  const visibleArrivals = expanded ? arrivals : arrivals.slice(0, 2);
+  const canExpand = arrivals.length > 2;
+
   function openSchedule() {
     navigation.navigate("Schedule");
+  }
+
+  function toggleDepartures() {
+    setExpandedKey((current) =>
+      current === expansionKey ? null : expansionKey,
+    );
   }
 
   return (
@@ -624,32 +556,47 @@ function LiveDeparturesCard({
       <View style={styles.sectionHeader}>
         <View style={styles.sectionHeading}>
           <Text accessibilityRole="header" style={styles.sectionTitle}>
-            Upcoming bus departures
+            Live bus departures
           </Text>
-          {stop && (
-            <>
-              <Text style={[styles.destinationName, { color: dark }]}>
-                {stop.name}
-              </Text>
-              <Text style={styles.smallText}>
-                Stop #{stop.ref} ·{" "}
-                {preferredRoute ? `Route ${preferredRoute}` : "All routes"}
-              </Text>
-            </>
+        </View>
+        <Ionicons name="bus-outline" size={21} color={accent} />
+      </View>
+
+      {stop && (
+        <View style={styles.stopHeader}>
+          <View style={styles.sectionHeading}>
+            <Text style={[styles.stopName, { color: dark }]}>{stop.name}</Text>
+            <Text style={styles.smallText}>
+              #{stop.ref} ·{" "}
+              {preferredRoute ? `Route ${preferredRoute}` : "All routes"}
+            </Text>
+          </View>
+          {!invalidRoute && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Change boarding stop or route in Schedule"
+              onPress={openSchedule}
+              style={({ pressed }) => [
+                styles.compactAction,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={[styles.linkText, { color: dark }]}>Change</Text>
+              <Ionicons name="chevron-forward" size={14} color={dark} />
+            </Pressable>
           )}
         </View>
-        <Ionicons name="bus-outline" size={23} color={accent} />
-      </View>
+      )}
 
       {/* A boarding stop is optional for existing and new commutes. */}
       {!stopId || invalidRoute ? (
         <>
           <Text style={styles.emptyText}>
             {invalidRoute
-              ? "Your preferred route is no longer listed for this stop."
+              ? "Preferred route unavailable at this stop."
               : stopNumber
-                ? "The saved stop is not in the current stop list."
-                : "Link a boarding stop to this commute to see live transit estimates."}
+                ? "Saved stop unavailable."
+                : "Choose a boarding stop in Schedule."}
           </Text>
           <Pressable
             accessibilityRole="button"
@@ -663,25 +610,17 @@ function LiveDeparturesCard({
         </>
       ) : (
         <>
-          <Text style={styles.smallText}>
-            Live estimates from now, not for your planned departure time.
-          </Text>
-
           {isLoading ? (
             <ActivityIndicator color={accent} style={styles.weatherLoading} />
           ) : currentResult.status === "error" ? (
             <Text style={styles.emptyText}>
-              Live transit estimates are unavailable. They will refresh
-              automatically; you can also use the Home refresh button.
+              Live departures unavailable. Retrying automatically.
             </Text>
           ) : arrivals.length === 0 ? (
-            <Text style={styles.emptyText}>
-              No upcoming live estimates for this stop and route. This does not
-              mean there is no scheduled service.
-            </Text>
+            <Text style={styles.emptyText}>No live predictions available.</Text>
           ) : (
             <View style={styles.transitList}>
-              {arrivals.map((arrival, index) => {
+              {visibleArrivals.map((arrival, index) => {
                 const minutes = Math.ceil((arrival.time - currentTime) / 60000);
                 return (
                   <View
@@ -699,14 +638,14 @@ function LiveDeparturesCard({
                       </Text>
                     </View>
                     <View style={styles.commuteDetails}>
-                      <Text style={styles.commuteName}>
+                      <Text style={styles.transitDestination}>
                         {arrival.destination || "Destination unavailable"}
                       </Text>
-                      <Text style={styles.smallText}>
-                        {arrival.kind === "departure"
-                          ? "Predicted departure"
-                          : "Arrival estimate only"}
-                      </Text>
+                      {arrival.kind !== "departure" && (
+                        <Text style={styles.smallText}>
+                          Arrival estimate only
+                        </Text>
+                      )}
                     </View>
                     <Text style={[styles.transitTime, { color: dark }]}>
                       {minutes <= 1 ? "Due" : `${minutes} min`}
@@ -718,51 +657,60 @@ function LiveDeparturesCard({
           )}
 
           {currentResult?.status === "ready" && (
-            <Text style={styles.smallText}>
-              Last refreshed:{" "}
-              {formatTimestamp(currentResult.updatedAt, timeFormat)}
-            </Text>
+            <View style={styles.transitFooter}>
+              <Text style={styles.updateTime}>
+                Updated {formatTimestamp(currentResult.updatedAt, timeFormat)}
+              </Text>
+              {canExpand && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded }}
+                  accessibilityLabel={
+                    expanded
+                      ? "Show fewer departures"
+                      : `View all ${arrivals.length} departures`
+                  }
+                  onPress={toggleDepartures}
+                  style={({ pressed }) => [
+                    styles.compactAction,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={[styles.linkText, { color: dark }]}>
+                    {expanded ? "Show less" : `View all (${arrivals.length})`}
+                  </Text>
+                  <Ionicons
+                    name={expanded ? "chevron-up" : "chevron-down"}
+                    size={14}
+                    color={dark}
+                  />
+                </Pressable>
+              )}
+            </View>
           )}
-          <Pressable
-            accessibilityRole="button"
-            onPress={openSchedule}
-            style={styles.retryButton}
-          >
-            <Text style={[styles.linkText, { color: dark }]}>
-              Change stop or route
-            </Text>
-          </Pressable>
         </>
       )}
-      <Text style={styles.source}>
-        Route and arrival data used in this product or service is provided by
-        permission of TransLink. TransLink assumes no responsibility for the
-        accuracy or currency of the Data used in this product or service.
-      </Text>
+      {/* <Text style={styles.source}>Transit data by TransLink</Text> */}
     </View>
   );
 }
 
 // ==========================================
-// SHARED WEATHER CARD
+// CURRENT WEATHER CARD UI
 // ==========================================
 
-// Both existing weather features now use the same visual components and
-// unit preferences. Each card has its own loading, error and animation state.
+// Display current city weather using the existing unit preferences.
 function WeatherCard({
-  title,
   locationName,
   subtitle,
   weather,
   weatherLoading,
   weatherError,
-  isForecast = false,
   preferences,
   accent,
   dark,
   tint,
   refresh,
-  children,
 }) {
   const [weatherIconOffset] = useState(() => new Animated.Value(0));
   const hasShownWeatherIcon = useRef(false);
@@ -827,24 +775,21 @@ function WeatherCard({
 
   return (
     <View style={styles.card}>
-      <View style={styles.sectionHeader}>
-        <View style={styles.sectionHeading}>
-          <Text accessibilityRole="header" style={styles.sectionTitle}>
-            {title}
-          </Text>
-          {!!locationName && (
-            <Text style={[styles.destinationName, { color: dark }]}>
+      <View style={styles.weatherHeader}>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>
+          Current weather
+        </Text>
+        {!!locationName && (
+          <View style={styles.weatherCity}>
+            <Ionicons name="location-outline" size={15} color={dark} />
+            <Text style={[styles.cityName, { color: dark }]}>
               {locationName}
             </Text>
-          )}
-          <Text style={styles.smallText}>{subtitle}</Text>
-        </View>
-        <Ionicons
-          name={isForecast ? "location-outline" : "locate-outline"}
-          size={20}
-          color={accent}
-        />
+          </View>
+        )}
       </View>
+      {/* Retain useful fallback notices when automatic location is unavailable. */}
+      {!!subtitle && <Text style={styles.smallText}>{subtitle}</Text>}
 
       {weatherLoading ? (
         /* Weather loading state */
@@ -868,79 +813,43 @@ function WeatherCard({
         /* Display retrieved weather information */
 
         <>
-          {/* Temperature and weather icon */}
-
+          {/* Temperature and measurements share one flexible row. */}
           <View style={styles.weatherSummary}>
-            <View style={styles.weatherDetails}>
-              <Text style={styles.temperature}>
-                {formatTemperature(
-                  weather.temperature_2m,
-                  preferences.tempUnit,
-                )}
-              </Text>
-
-              <Text style={styles.condition}>{weatherDisplay.label}</Text>
-            </View>
-
-            {/* Animated weather icon */}
-
-            <View style={[styles.weatherIconBubble, { backgroundColor: tint }]}>
+            <View style={styles.weatherMain}>
               <Animated.View
                 accessibilityElementsHidden
                 importantForAccessibility="no-hide-descendants"
-                style={{
-                  transform: [
-                    {
-                      translateY: weatherIconOffset,
-                    },
-                  ],
-                }}
+                style={{ transform: [{ translateY: weatherIconOffset }] }}
               >
-                <Ionicons name={weatherDisplay.icon} size={45} color={accent} />
+                <Ionicons name={weatherDisplay.icon} size={36} color={accent} />
               </Animated.View>
+              <View style={styles.weatherDetails}>
+                <Text style={styles.temperature}>
+                  {formatTemperature(
+                    weather.temperature_2m,
+                    preferences.tempUnit,
+                  )}
+                </Text>
+                <Text style={styles.condition}>{weatherDisplay.label}</Text>
+              </View>
             </View>
-          </View>
-
-          {/* =================================
-              ADDITIONAL WEATHER INFORMATION
-          ================================= */}
-
-          <View style={styles.metricsRow}>
-            {/* Apparent temperature */}
-
-            <WeatherMetric
-              label="Feels like"
-              value={formatTemperature(
-                weather.apparent_temperature,
-                preferences.tempUnit,
-              )}
-              icon="thermometer-outline"
-              accent={accent}
-            />
-
-            {/* Precipitation probability is
-                available in the hourly forecast */}
-
-            {isForecast && (
+            <View style={styles.metricsColumn}>
               <WeatherMetric
-                label="Precip. chance"
-                value={formatWeatherValue(
-                  weather.precipitation_probability,
-                  "%",
+                label="Feels like"
+                value={formatTemperature(
+                  weather.apparent_temperature,
+                  preferences.tempUnit,
                 )}
-                icon="water-outline"
+                icon="thermometer-outline"
                 accent={accent}
               />
-            )}
-
-            {/* Wind speed */}
-
-            <WeatherMetric
-              label="Wind"
-              value={formatWind(weather.wind_speed_10m, preferences.windUnit)}
-              icon="speedometer-outline"
-              accent={accent}
-            />
+              <WeatherMetric
+                label="Wind"
+                value={formatWind(weather.wind_speed_10m, preferences.windUnit)}
+                icon="speedometer-outline"
+                accent={accent}
+              />
+            </View>
           </View>
 
           {/* =================================
@@ -954,15 +863,11 @@ function WeatherCard({
                   ? "umbrella-outline"
                   : "information-circle-outline"
               }
-              size={20}
+              size={16}
               color={dark}
             />
 
-            <View style={styles.tipDetails}>
-              <Text style={[styles.tipLabel, { color: dark }]}>Travel tip</Text>
-
-              <Text style={styles.tipText}>{weatherAdvice(weather)}</Text>
-            </View>
+            <Text style={styles.tipText}>{weatherAdvice(weather)}</Text>
           </View>
         </>
       ) : (
@@ -971,10 +876,7 @@ function WeatherCard({
         <Text style={styles.emptyText}>Weather is unavailable.</Text>
       )}
 
-      {children}
-      <Text style={styles.source}>
-        {isForecast ? "Forecast by Open-Meteo" : "Weather by Open-Meteo"}
-      </Text>
+      {/* <Text style={styles.source}>Weather by Open-Meteo</Text> */}
     </View>
   );
 }
@@ -990,7 +892,6 @@ function CurrentWeatherCard({
   accent,
   dark,
   tint,
-  children,
 }) {
   const preferredCity = preferences.city;
   const requestKey = JSON.stringify([preferredCity, refreshNumber]);
@@ -1040,8 +941,7 @@ function CurrentWeatherCard({
               status: "error",
               ...location,
               data: null,
-              error:
-                "Could not load current weather. Check your connection and try again.",
+              error: "Current weather unavailable.",
             });
           }
         } finally {
@@ -1061,16 +961,14 @@ function CurrentWeatherCard({
   const current = result?.key === requestKey ? result : null;
   return (
     <WeatherCard
-      title="Current weather"
       locationName={
         current?.city?.name || (preferredCity === "Auto" ? "" : preferredCity)
       }
       subtitle={
-        "Current conditions · " +
-        (current?.description ||
-          (preferredCity === "Auto"
-            ? "Finding nearest city"
-            : "City selected in Settings"))
+        current?.description ??
+        (preferredCity === "Auto" && (!current || current.status === "loading")
+          ? "Finding nearest city…"
+          : "")
       }
       weather={current?.data}
       weatherLoading={!current || current.status === "loading"}
@@ -1080,9 +978,7 @@ function CurrentWeatherCard({
       dark={dark}
       tint={tint}
       refresh={refresh}
-    >
-      {children}
-    </WeatherCard>
+    />
   );
 }
 
@@ -1095,6 +991,7 @@ export default function HomeScreen({
   color,
   preferences = defaultPreferences,
 }) {
+  const insets = useSafeAreaInsets();
   const user = firebase_auth.currentUser;
 
   const uid = user?.uid;
@@ -1111,18 +1008,6 @@ export default function HomeScreen({
   const [loading, setLoading] = useState(true);
 
   const [error, setError] = useState("");
-
-  // Weather state
-  //
-  // Store the request key together with the result
-  // to prevent old weather information from being
-  // displayed for a newly selected destination.
-  const [weatherResult, setWeatherResult] = useState({
-    key: null,
-    status: "loading",
-    data: null,
-    error: "",
-  });
 
   // Current date and time
   const [now, setNow] = useState(new Date());
@@ -1188,9 +1073,7 @@ export default function HomeScreen({
         }
       }
 
-      // Retrieve commute data first.
-      // Weather will be retrieved separately
-      // after the next commute is determined.
+      // Retrieve commute data. Current city weather loads independently.
       loadCommutes();
 
       // Update the current time every minute.
@@ -1232,160 +1115,6 @@ export default function HomeScreen({
   const next = upcoming[0];
 
   // ==========================================
-  // RETRIEVE DESTINATION COORDINATES
-  // ==========================================
-
-  // Check whether the next commute contains
-  // geographic coordinates saved by ScheduleScreen.
-  const hasDestination =
-    !loading &&
-    !error &&
-    !!next &&
-    validCoordinates(next.destinationLatitude, next.destinationLongitude);
-
-  // Retrieve the destination coordinates.
-  const latitude = hasDestination ? next.destinationLatitude : null;
-
-  const longitude = hasDestination ? next.destinationLongitude : null;
-
-  // Find the nearest hourly forecast
-  // to the planned departure time.
-  const forecastTime = hasDestination
-    ? getForecastTimestamp(next.nextDeparture)
-    : null;
-
-  // ==========================================
-  // WEATHER REQUEST IDENTIFICATION
-  // ==========================================
-
-  // Create a unique key using the user,
-  // destination coordinates, forecast time,
-  // and manual refresh number.
-  //
-  // If any of these values change,
-  // a new weather request will be made.
-  const weatherKey = JSON.stringify([
-    uid,
-    latitude,
-    longitude,
-    forecastTime,
-    refreshNumber,
-  ]);
-
-  // ==========================================
-  // RETRIEVE DESTINATION WEATHER
-  // ==========================================
-
-  useFocusEffect(
-    useCallback(() => {
-      // Destination weather is independent of the city weather card.
-      if (!hasDestination) return;
-
-      let active = true;
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 15000);
-
-      async function loadWeather() {
-        // Start the weather loading state.
-        setWeatherResult({
-          key: weatherKey,
-          status: "loading",
-          data: null,
-          error: "",
-        });
-
-        try {
-          // Retrieve the forecast at the next commute's saved destination.
-          const url = getForecastUrl(latitude, longitude);
-
-          // ======================================
-          // FETCH WEATHER DATA
-          // ======================================
-
-          // Send an HTTP request to Open-Meteo.
-          const response = await fetch(url, { signal: controller.signal });
-
-          // Check whether the request succeeded.
-          if (!response.ok) {
-            throw new Error("Weather server returned " + response.status);
-          }
-
-          // Convert the JSON response into
-          // a JavaScript object.
-          const data = await response.json();
-
-          // ======================================
-          // PROCESS WEATHER DATA
-          // ======================================
-
-          const result = readHourlyForecast(data, forecastTime);
-
-          // Make sure the weather information exists.
-          if (!result || !Number.isFinite(result.temperature_2m)) {
-            throw new Error("Weather data is missing");
-          }
-
-          // ======================================
-          // UPDATE WEATHER STATE
-          // ======================================
-
-          // Store the retrieved weather information.
-          // React will re-render the weather card.
-          if (active) {
-            setWeatherResult({
-              key: weatherKey,
-              status: "ready",
-              data: result,
-              error: "",
-            });
-          }
-        } catch (err) {
-          if (active)
-            console.log("Destination weather request failed:", err.message);
-
-          if (active) {
-            setWeatherResult({
-              key: weatherKey,
-              status: "error",
-              data: null,
-
-              error:
-                "Could not load destination weather. Check your connection and try again.",
-            });
-          }
-        } finally {
-          clearTimeout(timeout);
-        }
-      }
-
-      loadWeather();
-
-      // Ignore an old response if the user
-      // leaves Home or changes the commute.
-      return () => {
-        active = false;
-        controller.abort();
-        clearTimeout(timeout);
-      };
-    }, [hasDestination, weatherKey, latitude, longitude, forecastTime]),
-  );
-
-  // ==========================================
-  // PREPARE WEATHER INFORMATION FOR THE UI
-  // ==========================================
-
-  // Only display information that belongs
-  // to the current weather request.
-  const weatherLoading =
-    loading ||
-    weatherResult.key !== weatherKey ||
-    weatherResult.status === "loading";
-
-  const weather = !weatherLoading ? weatherResult.data : null;
-
-  const weatherError = !weatherLoading ? weatherResult.error : "";
-
-  // ==========================================
   // PERSONALIZED GREETING
   // ==========================================
 
@@ -1417,14 +1146,12 @@ export default function HomeScreen({
 
   return (
     <ScrollView style={styles.screen}>
-      {/* ORIGINAL HOME HEADER */}
-      <View style={styles.header}>
+      {/* Compact header, respecting the device's status bar and notch. */}
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
         <View style={styles.greeting}>
           <Text style={[styles.title, { color: accent }]}>
             {greeting}, {firstName}!
           </Text>
-
-          <Text style={styles.subtitle}>Plan your day with CommuteCast.</Text>
         </View>
 
         <Pressable
@@ -1494,24 +1221,16 @@ export default function HomeScreen({
           ) : next ? (
             /* Display the next planned commute */
 
-            <View style={styles.heroBody}>
+            <View style={styles.heroSummary}>
               <Text style={styles.heroTime}>
                 {formatTime(next.time, preferences.timeFormat)}
               </Text>
-
-              <Text style={styles.heroName}>{next.name}</Text>
-
-              <View style={styles.heroRoute}>
-                <Ionicons name="location-outline" size={18} color="white" />
-
+              <View style={styles.heroDetails}>
+                <Text style={styles.heroName}>{next.name}</Text>
                 <Text style={styles.heroRouteText}>
                   {next.origin} → {next.destination}
                 </Text>
               </View>
-
-              <Text style={styles.heroCaption}>
-                Your saved departure time · not a live arrival
-              </Text>
             </View>
           ) : (
             /* No saved commutes */
@@ -1558,27 +1277,8 @@ export default function HomeScreen({
         )}
 
         {/* =====================================
-            DESTINATION WEATHER CARD
+            CURRENT WEATHER CARD
         ===================================== */}
-
-        {hasDestination && (
-          <WeatherCard
-            title="Destination weather"
-            locationName={next.destination}
-            subtitle={forecastLabel(forecastTime, now, preferences.timeFormat)}
-            weather={weather}
-            weatherLoading={weatherLoading}
-            weatherError={weatherError}
-            isForecast
-            preferences={preferences}
-            accent={accent}
-            dark={dark}
-            tint={tint}
-            refresh={refresh}
-          />
-        )}
-
-        {/* CURRENT CITY WEATHER: independent of the destination forecast. */}
         <CurrentWeatherCard
           preferences={preferences}
           refreshNumber={refreshNumber}
@@ -1586,46 +1286,50 @@ export default function HomeScreen({
           accent={accent}
           dark={dark}
           tint={tint}
-        >
-          {!loading && !error && next && !hasDestination && (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => navigation.navigate("Schedule")}
-              style={styles.retryButton}
-            >
-              <Text style={[styles.linkText, { color: dark }]}>
-                Link your destination in Schedule for a local forecast.
-              </Text>
-            </Pressable>
-          )}
-          {!loading && error && (
-            <Text style={styles.smallText}>
-              Commutes unavailable. Current city weather is independent.
-            </Text>
-          )}
-        </CurrentWeatherCard>
+        />
 
+        {/* Map and Schedule remain accessible through the bottom tabs. */}
         {/* =====================================
-            QUICK NAVIGATION BUTTONS
+            QUICK NAVIGATION SHORTCUTS
         ===================================== */}
 
-        <View style={styles.quickActions}>
-          <QuickAction
-            title="Nearby stops"
-            icon="map-outline"
-            accent={accent}
-            tint={tint}
+        {/* <View style={styles.quickActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Nearby stops"
             onPress={() => navigation.navigate("Map")}
-          />
+            style={({ pressed }) => [
+              styles.quickAction,
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={[styles.quickIcon, { backgroundColor: tint }]}>
+              <Ionicons name="map-outline" size={21} color={accent} />
+            </View>
 
-          <QuickAction
-            title="My schedule"
-            icon="calendar-outline"
-            accent={accent}
-            tint={tint}
+            <Text style={styles.quickTitle}>Nearby stops</Text>
+
+            <Ionicons name="chevron-forward" size={15} color="#54585A" />
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="My schedule"
             onPress={() => navigation.navigate("Schedule")}
-          />
-        </View>
+            style={({ pressed }) => [
+              styles.quickAction,
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={[styles.quickIcon, { backgroundColor: tint }]}>
+              <Ionicons name="calendar-outline" size={21} color={accent} />
+            </View>
+
+            <Text style={styles.quickTitle}>My schedule</Text>
+
+            <Ionicons name="chevron-forward" size={15} color="#54585A" />
+          </Pressable>
+        </View> */}
 
         {/* =====================================
             UPCOMING COMMUTES SECTION HEADER
@@ -1719,6 +1423,389 @@ export default function HomeScreen({
 // STYLES
 // ==========================================
 
+// const styles = StyleSheet.create({
+//   screen: {
+//     flex: 1,
+//     backgroundColor: "#F2F2F2",
+//   },
+
+//   // ==========================================
+//   // COMPACT HEADER
+//   // ==========================================
+
+//   header: {
+//     flexDirection: "row",
+//     alignItems: "center",
+//     gap: 10,
+//     paddingHorizontal: 16,
+//     paddingBottom: 8,
+//     backgroundColor: "white",
+//   },
+
+//   greeting: { flex: 1, minWidth: 0 },
+//   title: { fontSize: 22, fontWeight: "bold" },
+//   refreshButton: {
+//     width: 44,
+//     height: 44,
+//     borderRadius: 22,
+//     alignItems: "center",
+//     justifyContent: "center",
+//   },
+//   pressed: { opacity: 0.68 },
+
+//   // ==========================================
+//   // MAIN DASHBOARD
+//   // ==========================================
+
+//   dashboard: {
+//     paddingHorizontal: 14,
+//     paddingTop: 8,
+//     paddingBottom: 28,
+//     gap: 9,
+//   },
+
+//   // ==========================================
+//   // NEXT COMMUTE CARD
+//   // ==========================================
+
+//   heroCard: { borderRadius: 16, padding: 12 },
+//   heroHeader: {
+//     flexDirection: "row",
+//     alignItems: "center",
+//     justifyContent: "space-between",
+//     flexWrap: "wrap",
+//     gap: 6,
+//   },
+//   heroLabelRow: {
+//     flexDirection: "row",
+//     alignItems: "center",
+//     flexShrink: 1,
+//     gap: 6,
+//   },
+//   heroLabel: { color: "white", fontSize: 13, fontWeight: "700", flexShrink: 1 },
+//   dayChip: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
+//   dayChipText: { color: "white", fontSize: 12, fontWeight: "600" },
+//   heroSummary: {
+//     flexDirection: "row",
+//     flexWrap: "wrap",
+//     alignItems: "center",
+//     gap: 10,
+//     marginTop: 7,
+//   },
+//   heroTime: {
+//     color: "white",
+//     fontSize: 30,
+//     fontWeight: "700",
+//     letterSpacing: -0.7,
+//     fontVariant: ["tabular-nums"],
+//     flexShrink: 1,
+//     maxWidth: "100%",
+//   },
+//   heroDetails: {
+//     flexGrow: 1,
+//     flexShrink: 1,
+//     flexBasis: 140,
+//     minWidth: 0,
+//     gap: 2,
+//   },
+//   heroName: { color: "white", fontSize: 16, fontWeight: "700" },
+//   heroRouteText: { color: "white", fontSize: 12, flexShrink: 1 },
+//   heroBody: { marginTop: 7, gap: 4 },
+//   heroLoading: { paddingVertical: 15 },
+//   heroMessage: { color: "white", fontSize: 17, fontWeight: "700" },
+//   heroLink: {
+//     minHeight: 44,
+//     flexDirection: "row",
+//     alignItems: "center",
+//     gap: 8,
+//     alignSelf: "flex-start",
+//   },
+//   heroLinkText: {
+//     color: "white",
+//     fontWeight: "700",
+//     fontSize: 14,
+//     textDecorationLine: "underline",
+//   },
+
+//   // ==========================================
+//   // GENERAL CARD AND SECTION STYLES
+//   // ==========================================
+
+//   card: {
+//     backgroundColor: "white",
+//     borderRadius: 16,
+//     padding: 12,
+//     borderWidth: StyleSheet.hairlineWidth,
+//     borderColor: "#E0E0E0",
+//   },
+//   sectionHeader: {
+//     flexDirection: "row",
+//     alignItems: "center",
+//     justifyContent: "space-between",
+//     gap: 8,
+//   },
+//   sectionHeading: { flex: 1, minWidth: 0 },
+//   sectionTitle: {
+//     fontSize: 16,
+//     fontWeight: "700",
+//     color: "#000000",
+//     flexShrink: 1,
+//   },
+//   smallText: { fontSize: 12, color: "#54585A", marginTop: 2 },
+
+//   // ==========================================
+//   // LIVE TRANSIT CARD
+//   // ==========================================
+
+//   stopHeader: {
+//     flexDirection: "row",
+//     alignItems: "center",
+//     gap: 8,
+//     marginTop: 2,
+//   },
+//   stopName: { fontSize: 14, fontWeight: "700" },
+//   transitList: { marginTop: 2 },
+//   transitRow: {
+//     flexDirection: "row",
+//     alignItems: "center",
+//     gap: 8,
+//     paddingVertical: 5,
+//   },
+//   transitRoute: {
+//     minWidth: 40,
+//     minHeight: 28,
+//     maxWidth: "38%",
+//     paddingHorizontal: 6,
+//     paddingVertical: 3,
+//     borderRadius: 7,
+//     alignItems: "center",
+//     justifyContent: "center",
+//   },
+//   transitRouteText: { fontSize: 14, fontWeight: "700", textAlign: "center" },
+//   transitDestination: { fontSize: 14, fontWeight: "600", color: "#000000" },
+//   transitTime: {
+//     fontSize: 16,
+//     fontWeight: "700",
+//     fontVariant: ["tabular-nums"],
+//   },
+//   transitFooter: {
+//     flexDirection: "row",
+//     flexWrap: "wrap",
+//     alignItems: "center",
+//     justifyContent: "space-between",
+//     gap: 4,
+//     marginTop: 2,
+//   },
+//   updateTime: { color: "#54585A", fontSize: 12, flexShrink: 1 },
+//   compactAction: {
+//     minHeight: 44,
+//     minWidth: 44,
+//     maxWidth: "100%",
+//     flexDirection: "row",
+//     alignItems: "center",
+//     justifyContent: "center",
+//     gap: 3,
+//     paddingHorizontal: 4,
+//   },
+
+//   // ==========================================
+//   // CURRENT WEATHER CARD
+//   // ==========================================
+
+//   weatherHeader: {
+//     flexDirection: "row",
+//     flexWrap: "wrap",
+//     alignItems: "center",
+//     justifyContent: "space-between",
+//     gap: 5,
+//   },
+//   weatherCity: {
+//     flexDirection: "row",
+//     alignItems: "center",
+//     gap: 3,
+//     maxWidth: "100%",
+//   },
+//   cityName: { fontSize: 12, fontWeight: "600", flexShrink: 1 },
+//   // Wrap instead of clipping on narrow screens or with larger text settings.
+//   weatherSummary: {
+//     flexDirection: "row",
+//     flexWrap: "wrap",
+//     alignItems: "center",
+//     gap: 8,
+//     marginVertical: 7,
+//   },
+//   weatherMain: {
+//     flexDirection: "row",
+//     alignItems: "center",
+//     gap: 7,
+//     flexGrow: 1,
+//     flexShrink: 1,
+//     flexBasis: 140,
+//     minWidth: 0,
+//   },
+//   weatherDetails: { flex: 1, minWidth: 0 },
+//   temperature: {
+//     fontSize: 30,
+//     fontWeight: "700",
+//     color: "#000000",
+//     letterSpacing: -0.7,
+//   },
+//   condition: { fontSize: 12, fontWeight: "600", color: "#54585A" },
+//   weatherLoading: { paddingVertical: 12 },
+//   metricsColumn: {
+//     flexGrow: 1,
+//     flexShrink: 1,
+//     flexBasis: 118,
+//     minWidth: 0,
+//     gap: 5,
+//   },
+//   metric: { flexDirection: "row", alignItems: "center", gap: 5 },
+//   metricText: { color: "#54585A", fontSize: 12, flexShrink: 1 },
+//   metricValue: { fontWeight: "700", color: "#000000" },
+//   weatherTip: {
+//     marginTop: 2,
+//     borderRadius: 8,
+//     padding: 7,
+//     flexDirection: "row",
+//     alignItems: "center",
+//     gap: 6,
+//   },
+//   tipText: { flex: 1, color: "#252525", fontSize: 12 },
+//   source: { color: "#54585A", fontSize: 11, marginTop: 5 },
+
+//   // ==========================================
+//   // ACTION LINKS
+//   // ==========================================
+
+//   viewAll: {
+//     flexDirection: "row",
+//     alignItems: "center",
+//     gap: 3,
+//     minHeight: 44,
+//     paddingVertical: 5,
+//   },
+//   linkText: { fontSize: 13, fontWeight: "700", flexShrink: 1 },
+//   retryButton: {
+//     minHeight: 44,
+//     alignSelf: "flex-start",
+//     justifyContent: "center",
+//   },
+
+//   // ==========================================
+//   // UPCOMING COMMUTES LIST
+//   // ==========================================
+
+//   listCard: {
+//     backgroundColor: "white",
+//     borderRadius: 16,
+//     paddingHorizontal: 13,
+//     borderWidth: StyleSheet.hairlineWidth,
+//     borderColor: "#E0E0E0",
+//   },
+
+//   listLoading: {
+//     paddingVertical: 20,
+//   },
+
+//   commuteRow: {
+//     flexDirection: "row",
+//     alignItems: "center",
+//     gap: 9,
+//     paddingVertical: 13,
+//   },
+
+//   commuteDivider: {
+//     borderTopWidth: StyleSheet.hairlineWidth,
+//     borderColor: "#D8D8D8",
+//   },
+
+//   commuteIcon: {
+//     width: 38,
+//     height: 38,
+//     borderRadius: 11,
+//     alignItems: "center",
+//     justifyContent: "center",
+//   },
+
+//   commuteDetails: {
+//     flex: 1,
+//   },
+
+//   commuteName: {
+//     fontSize: 15,
+//     fontWeight: "700",
+//     color: "#000000",
+//   },
+
+//   routeText: {
+//     fontSize: 13,
+//     color: "#54585A",
+//     marginTop: 3,
+//   },
+
+//   commuteTime: {
+//     fontSize: 16,
+//     fontWeight: "700",
+//     fontVariant: ["tabular-nums"],
+//   },
+
+//   // ==========================================
+//   // QUICK NAVIGATION SHORTCUTS
+//   // ==========================================
+
+//   quickActions: {
+//     flexDirection: "row",
+//     flexWrap: "wrap",
+//     gap: 10,
+//   },
+
+//   quickAction: {
+//     flexGrow: 1,
+//     flexShrink: 1,
+//     flexBasis: 140,
+//     backgroundColor: "white",
+//     borderRadius: 16,
+//     padding: 12,
+//     minHeight: 60,
+//     flexDirection: "row",
+//     alignItems: "center",
+//     gap: 8,
+//     borderWidth: StyleSheet.hairlineWidth,
+//     borderColor: "#E0E0E0",
+//   },
+
+//   quickIcon: {
+//     width: 34,
+//     height: 34,
+//     borderRadius: 10,
+//     alignItems: "center",
+//     justifyContent: "center",
+//   },
+
+//   quickTitle: {
+//     flex: 1,
+//     fontSize: 13,
+//     fontWeight: "700",
+//     color: "#000000",
+//   },
+
+//   // ==========================================
+//   // EMPTY AND ERROR STATES
+//   // ==========================================
+
+//   emptyText: {
+//     color: "#54585A",
+//     fontSize: 13,
+//     paddingVertical: 10,
+//   },
+
+//   errorText: {
+//     color: "#A6192E",
+//     fontSize: 13,
+//   },
+// });
+
+// Bigger UI here
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
@@ -1726,21 +1813,21 @@ const styles = StyleSheet.create({
   },
 
   // ==========================================
-  // ORIGINAL HEADER
+  // HEADER
   // ==========================================
 
   header: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    paddingTop: 64,
-    paddingHorizontal: 20,
-    paddingBottom: 20,
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingBottom: 12,
     backgroundColor: "white",
   },
 
   greeting: {
     flex: 1,
+    minWidth: 0,
   },
 
   title: {
@@ -1748,15 +1835,10 @@ const styles = StyleSheet.create({
     fontWeight: "bold",
   },
 
-  subtitle: {
-    color: "#54585A",
-    marginTop: 5,
-  },
-
   refreshButton: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1770,10 +1852,10 @@ const styles = StyleSheet.create({
   // ==========================================
 
   dashboard: {
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 36,
-    gap: 14,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 28,
+    gap: 12,
   },
 
   // ==========================================
@@ -1781,8 +1863,8 @@ const styles = StyleSheet.create({
   // ==========================================
 
   heroCard: {
-    borderRadius: 20,
-    padding: 17,
+    borderRadius: 18,
+    padding: 16,
   },
 
   heroHeader: {
@@ -1790,27 +1872,27 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     flexWrap: "wrap",
-    gap: 8,
+    gap: 6,
   },
 
   heroLabelRow: {
     flexDirection: "row",
     alignItems: "center",
     flexShrink: 1,
-    gap: 7,
+    gap: 6,
   },
 
   heroLabel: {
     color: "white",
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "700",
     flexShrink: 1,
   },
 
   dayChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
   },
 
   dayChipText: {
@@ -1819,50 +1901,56 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
 
-  heroBody: {
-    marginTop: 11,
-    gap: 4,
-  },
-
-  heroLoading: {
-    paddingVertical: 30,
+  heroSummary: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 7,
   },
 
   heroTime: {
     color: "white",
-    fontSize: 38,
+    fontSize: 34,
     fontWeight: "700",
-    letterSpacing: -1,
+    letterSpacing: -0.7,
     fontVariant: ["tabular-nums"],
+    flexShrink: 1,
+    maxWidth: "100%",
+  },
+
+  heroDetails: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 140,
+    minWidth: 0,
+    gap: 2,
   },
 
   heroName: {
     color: "white",
-    fontSize: 19,
+    fontSize: 18,
     fontWeight: "700",
-  },
-
-  heroRoute: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
   },
 
   heroRouteText: {
     color: "white",
-    fontSize: 14,
+    fontSize: 13,
     flexShrink: 1,
   },
 
-  heroCaption: {
-    color: "white",
-    fontSize: 12,
-    marginTop: 5,
+  heroBody: {
+    marginTop: 7,
+    gap: 4,
+  },
+
+  heroLoading: {
+    paddingVertical: 15,
   },
 
   heroMessage: {
     color: "white",
-    fontSize: 20,
+    fontSize: 17,
     fontWeight: "700",
   },
 
@@ -1887,7 +1975,7 @@ const styles = StyleSheet.create({
 
   card: {
     backgroundColor: "white",
-    borderRadius: 20,
+    borderRadius: 18,
     padding: 16,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: "#E0E0E0",
@@ -1902,161 +1990,206 @@ const styles = StyleSheet.create({
 
   sectionHeading: {
     flex: 1,
+    minWidth: 0,
   },
 
   sectionTitle: {
     fontSize: 17,
     fontWeight: "700",
     color: "#000000",
-    letterSpacing: -0.3,
+    flexShrink: 1,
   },
 
   smallText: {
     fontSize: 12,
     color: "#54585A",
-    marginTop: 3,
+    marginTop: 2,
   },
 
   // ==========================================
   // LIVE TRANSIT CARD
   // ==========================================
 
+  stopHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 2,
+  },
+
+  stopName: {
+    fontSize: 15,
+    fontWeight: "700",
+  },
+
   transitList: {
-    marginTop: 8,
+    marginTop: 2,
   },
 
   transitRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 9,
-    paddingVertical: 11,
+    gap: 10,
+    paddingVertical: 8,
   },
 
   transitRoute: {
     minWidth: 44,
-    minHeight: 34,
-    paddingHorizontal: 7,
-    borderRadius: 8,
+    minHeight: 32,
+    maxWidth: "38%",
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 7,
     alignItems: "center",
     justifyContent: "center",
   },
 
   transitRouteText: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: "700",
+    textAlign: "center",
+  },
+
+  transitDestination: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: "#000000",
   },
 
   transitTime: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: "700",
     fontVariant: ["tabular-nums"],
   },
 
-  // ==========================================
-  // DESTINATION WEATHER
-  // ==========================================
-
-  destinationName: {
-    fontSize: 15,
-    fontWeight: "700",
-    marginTop: 4,
+  transitFooter: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 4,
+    marginTop: 2,
   },
 
-  weatherSummary: {
+  updateTime: {
+    color: "#54585A",
+    fontSize: 12,
+    flexShrink: 1,
+  },
+
+  compactAction: {
+    minHeight: 44,
+    minWidth: 44,
+    maxWidth: "100%",
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
+    gap: 3,
+    paddingHorizontal: 4,
+  },
+
+  // ==========================================
+  // CURRENT WEATHER CARD
+  // ==========================================
+
+  weatherHeader: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 5,
+  },
+
+  weatherCity: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    maxWidth: "100%",
+  },
+
+  cityName: {
+    fontSize: 13,
+    fontWeight: "600",
+    flexShrink: 1,
+  },
+
+  // Wrap instead of clipping on smaller screens.
+  weatherSummary: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
     gap: 10,
-    marginVertical: 11,
+    marginVertical: 10,
+  },
+
+  weatherMain: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 140,
+    minWidth: 0,
   },
 
   weatherDetails: {
     flex: 1,
+    minWidth: 0,
   },
 
   temperature: {
-    fontSize: 35,
+    fontSize: 34,
     fontWeight: "700",
     color: "#000000",
-    letterSpacing: -1,
+    letterSpacing: -0.7,
   },
 
   condition: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: "600",
     color: "#54585A",
-    marginTop: 1,
-  },
-
-  weatherIconBubble: {
-    width: 66,
-    height: 66,
-    borderRadius: 33,
-    alignItems: "center",
-    justifyContent: "center",
   },
 
   weatherLoading: {
-    paddingVertical: 20,
+    paddingVertical: 12,
   },
 
-  // ==========================================
-  // WEATHER MEASUREMENTS
-  // ==========================================
-
-  metricsRow: {
-    flexDirection: "row",
-    gap: 6,
-  },
-
-  metric: {
-    flex: 1,
+  metricsColumn: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 118,
     minWidth: 0,
-    backgroundColor: "#F2F2F2",
-    borderRadius: 11,
-    padding: 9,
     gap: 5,
   },
 
-  metricDetails: {
-    minWidth: 0,
+  metric: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
   },
 
-  metricLabel: {
+  metricText: {
     color: "#54585A",
-    fontSize: 11,
-    marginBottom: 2,
+    fontSize: 13,
+    flexShrink: 1,
   },
 
   metricValue: {
-    fontSize: 14,
     fontWeight: "700",
     color: "#000000",
   },
 
-  // ==========================================
-  // WEATHER TRAVEL TIP
-  // ==========================================
-
   weatherTip: {
-    marginTop: 10,
-    borderRadius: 11,
+    marginTop: 4,
+    borderRadius: 10,
     padding: 10,
     flexDirection: "row",
-    alignItems: "flex-start",
+    alignItems: "center",
     gap: 8,
   },
 
-  tipDetails: {
-    flex: 1,
-  },
-
-  tipLabel: {
-    fontSize: 12,
-    fontWeight: "700",
-    marginBottom: 2,
-  },
-
   tipText: {
+    flex: 1,
     color: "#252525",
     fontSize: 13,
   },
@@ -2064,47 +2197,12 @@ const styles = StyleSheet.create({
   source: {
     color: "#54585A",
     fontSize: 11,
-    marginTop: 9,
+    marginTop: 5,
   },
 
   // ==========================================
-  // QUICK NAVIGATION BUTTONS
+  // ACTION LINKS
   // ==========================================
-
-  quickActions: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 10,
-  },
-
-  quickAction: {
-    flexGrow: 1,
-    flexBasis: 140,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-    borderRadius: 14,
-    backgroundColor: "white",
-    minHeight: 62,
-    padding: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "#E0E0E0",
-  },
-
-  quickIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  quickTitle: {
-    flex: 1,
-    color: "#000000",
-    fontSize: 13,
-    fontWeight: "700",
-  },
 
   viewAll: {
     flexDirection: "row",
@@ -2117,6 +2215,7 @@ const styles = StyleSheet.create({
   linkText: {
     fontSize: 13,
     fontWeight: "700",
+    flexShrink: 1,
   },
 
   retryButton: {
@@ -2190,7 +2289,7 @@ const styles = StyleSheet.create({
   emptyText: {
     color: "#54585A",
     fontSize: 13,
-    paddingVertical: 17,
+    paddingVertical: 10,
   },
 
   errorText: {
