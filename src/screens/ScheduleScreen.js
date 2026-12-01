@@ -29,6 +29,7 @@ import {
 
 import { db, firebase_auth } from "../firebaseConfig";
 import { themes } from "../theme";
+import { defaultPreferences, formatTime } from "../units";
 import { getNearbyTranslinkStops, getTranslinkStop } from "../translinkStops";
 import { useSavedStops } from "../savedStops";
 import {
@@ -1278,7 +1279,7 @@ function BoardingStopField({
 // SCHEDULE SCREEN
 // ==========================================
 
-export default function ScheduleScreen({ color }) {
+export default function ScheduleScreen({ color, preferences = defaultPreferences }) {
   const scrollRef = useRef(null);
 
   const uid = firebase_auth.currentUser?.uid;
@@ -2410,7 +2411,7 @@ export default function ScheduleScreen({ color }) {
                     </View>
 
                     <Text style={[styles.commuteTime, { color: dark }]}>
-                      {commute.time}
+                      {formatTime(commute.time, preferences.timeFormat)}
                     </Text>
                   </View>
 

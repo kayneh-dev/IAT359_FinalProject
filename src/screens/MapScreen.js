@@ -21,6 +21,7 @@ import { Ionicons } from "@react-native-vector-icons/ionicons";
 
 import { firebase_auth } from "../firebaseConfig";
 import { themes } from "../theme";
+import { defaultPreferences, formatTimestamp } from "../units";
 import { routeNames } from "../translinkRoutes";
 import { fetchTranslinkFeed, getUpcomingArrivals } from "../translinkRealtime";
 import { getNearbyTranslinkStops, getTranslinkStop } from "../translinkStops";
@@ -64,15 +65,6 @@ function isSameStop(first, second) {
     first.lat === second.lat &&
     first.lng === second.lng
   );
-}
-
-function timeLabel(timestamp) {
-  return new Date(timestamp).toLocaleTimeString("en-CA", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  });
 }
 
 // ==========================================
@@ -134,7 +126,7 @@ function useTransitPolling(enabled, endpoint, interval, onFeed, onError) {
 // MAP SCREEN
 // ==========================================
 
-export default function MapScreen({ color }) {
+export default function MapScreen({ color, preferences = defaultPreferences }) {
   const uid = firebase_auth.currentUser?.uid;
   const {
     primary: accent,
@@ -710,7 +702,7 @@ export default function MapScreen({ color }) {
                 freshArrivals &&
                 !currentArrivals.error && (
                   <Text style={styles.smallText}>
-                    Last checked: {timeLabel(currentArrivals.now)}
+                    Last checked: {formatTimestamp(currentArrivals.now, preferences.timeFormat, true)}
                   </Text>
                 )}
 

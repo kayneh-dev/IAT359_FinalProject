@@ -16,7 +16,13 @@ const tabIcons = {
   Settings: "settings",
 };
 
-export default function MainTabs({ themeKey, color, setThemeKey }) {
+export default function MainTabs({
+  themeKey,
+  color,
+  setThemeKey,
+  preferences,
+  changePreference,
+}) {
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
@@ -38,11 +44,15 @@ export default function MainTabs({ themeKey, color, setThemeKey }) {
       })}
     >
       <Tab.Screen name="Home">
-        {(props) => <HomeScreen {...props} color={color} />}
+        {(props) => (
+          <HomeScreen {...props} color={color} preferences={preferences} />
+        )}
       </Tab.Screen>
-      <Tab.Screen name="Map">{() => <MapScreen color={color} />}</Tab.Screen>
+      <Tab.Screen name="Map">
+        {() => <MapScreen color={color} preferences={preferences} />}
+      </Tab.Screen>
       <Tab.Screen name="Schedule">
-        {() => <ScheduleScreen color={color} />}
+        {() => <ScheduleScreen color={color} preferences={preferences} />}
       </Tab.Screen>
       <Tab.Screen name="Settings">
         {() => (
@@ -50,6 +60,8 @@ export default function MainTabs({ themeKey, color, setThemeKey }) {
             themeKey={themeKey}
             color={color}
             setThemeKey={setThemeKey}
+            preferences={preferences}
+            changePreference={changePreference}
           />
         )}
       </Tab.Screen>
