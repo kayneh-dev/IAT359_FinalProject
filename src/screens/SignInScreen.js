@@ -1,9 +1,11 @@
+import { useThemedStyles } from "../theme";
 import {createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile,} from "firebase/auth";
 import {useState} from "react";
 import {Pressable, ScrollView, StyleSheet, Text, TextInput, View,} from "react-native";
 import {firebase_auth} from "../firebaseConfig";
 
 export default function SignInScreen({ color }) {
+  const { palette, styles } = useThemedStyles(createStyles);
   const [isSignUp, setIsSignUp] = useState(true);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -42,7 +44,7 @@ export default function SignInScreen({ color }) {
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={{ flexGrow: 1 }}>
-      <View style={[styles.header, { backgroundColor: color }]}>
+      <View style={[styles.header, { backgroundColor: palette.primary }]}>
         <Text style={styles.logo}>CommuteCast</Text>
         <Text style={styles.tagline}>Your weather-aware transit planner</Text>
       </View>
@@ -59,6 +61,8 @@ export default function SignInScreen({ color }) {
           <>
             <Text style={styles.label}>Name</Text>
             <TextInput
+              placeholderTextColor={palette.placeholder}
+              keyboardAppearance={palette.powerSaving ? "dark" : "light"}
               style={styles.input}
               placeholder="Your full name"
               value={name}
@@ -69,6 +73,8 @@ export default function SignInScreen({ color }) {
 
         <Text style={styles.label}>Email</Text>
         <TextInput
+          placeholderTextColor={palette.placeholder}
+          keyboardAppearance={palette.powerSaving ? "dark" : "light"}
           style={styles.input}
           placeholder="example@email.com"
           value={email}
@@ -79,6 +85,8 @@ export default function SignInScreen({ color }) {
 
         <Text style={styles.label}>Password</Text>
         <TextInput
+          placeholderTextColor={palette.placeholder}
+          keyboardAppearance={palette.powerSaving ? "dark" : "light"}
           style={styles.input}
           placeholder={isSignUp ? "At least 8 characters" : "Your password"}
           value={password}
@@ -90,6 +98,8 @@ export default function SignInScreen({ color }) {
           <>
             <Text style={styles.label}>Confirm password</Text>
             <TextInput
+              placeholderTextColor={palette.placeholder}
+              keyboardAppearance={palette.powerSaving ? "dark" : "light"}
               style={styles.input}
               placeholder="Re-enter your password"
               value={confirm}
@@ -100,7 +110,7 @@ export default function SignInScreen({ color }) {
         )}
 
         <Pressable
-          style={[styles.button, { backgroundColor: color }]}
+          style={[styles.button, { backgroundColor: palette.primary }]}
           onPress={isSignUp ? handleSignUp : handleSignIn}
         >
           <Text style={styles.buttonText}>
@@ -113,7 +123,7 @@ export default function SignInScreen({ color }) {
             {isSignUp ? "Already have an account? " : "New here? "}
           </Text>
           <Pressable onPress={() => setIsSignUp(!isSignUp)}>
-            <Text style={[styles.link, { color }]}>{isSignUp ? "Log In" : "Sign Up"}</Text>
+            <Text style={[styles.link, { color: palette.dark }]}>{isSignUp ? "Log In" : "Sign Up"}</Text>
           </Pressable>
         </View>
       </View>
@@ -121,72 +131,78 @@ export default function SignInScreen({ color }) {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: "white",
-  },
-  header: {
-    backgroundColor: "#B8243A",
-    paddingTop: 80,
-    paddingBottom: 30,
-    alignItems: "center",
-  },
-  logo: {
-    color: "white",
-    fontSize: 28,
-    fontWeight: "bold",
-  },
-  tagline: {
-    color: "white",
-    marginTop: 8,
-  },
-  form: {
-    padding: 20,
-  },
-  title: {
-    fontSize: 26,
-    fontWeight: "bold",
-  },
-  subtitle: {
-    color: "grey",
-    marginTop: 4,
-    marginBottom: 20,
-  },
-  label: {
-    fontWeight: "600",
-    marginBottom: 6,
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: "lightgrey",
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginBottom: 16,
-  },
-  button: {
-    backgroundColor: "#B8243A",
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: "center",
-    marginTop: 4,
-  },
-  buttonText: {
-    color: "white",
-    fontWeight: "bold",
-    fontSize: 16,
-  },
-  switchRow: {
-    flexDirection: "row",
-    justifyContent: "center",
-    marginTop: 16,
-  },
-  switchText: {
-    color: "grey",
-  },
-  link: {
-    color: "#B8243A",
-    fontWeight: "bold",
-  },
-});
+function createStyles(palette) {
+  return StyleSheet.create({
+    screen: {
+      flex: 1,
+      backgroundColor: palette.background,
+    },
+    header: {
+      backgroundColor: palette.primary,
+      paddingTop: 80,
+      paddingBottom: 30,
+      alignItems: "center",
+    },
+    logo: {
+      color: palette.onPrimary,
+      fontSize: 28,
+      fontWeight: "bold",
+    },
+    tagline: {
+      color: palette.onPrimary,
+      marginTop: 8,
+    },
+    form: {
+      padding: 20,
+    },
+    title: {
+      color: palette.text,
+      fontSize: 26,
+      fontWeight: "bold",
+    },
+    subtitle: {
+      color: palette.muted,
+      marginTop: 4,
+      marginBottom: 20,
+    },
+    label: {
+      color: palette.text,
+      fontWeight: "600",
+      marginBottom: 6,
+    },
+    input: {
+      backgroundColor: palette.surface,
+      color: palette.text,
+      borderWidth: 1,
+      borderColor: palette.border,
+      borderRadius: 12,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      marginBottom: 16,
+    },
+    button: {
+      backgroundColor: palette.primary,
+      borderRadius: 12,
+      paddingVertical: 14,
+      alignItems: "center",
+      marginTop: 4,
+    },
+    buttonText: {
+      color: palette.onPrimary,
+      fontWeight: "bold",
+      fontSize: 16,
+    },
+    switchRow: {
+      flexDirection: "row",
+      justifyContent: "center",
+      marginTop: 16,
+    },
+    switchText: {
+      color: palette.muted,
+    },
+    link: {
+      color: palette.dark,
+      fontWeight: "bold",
+    },
+  });
+}
