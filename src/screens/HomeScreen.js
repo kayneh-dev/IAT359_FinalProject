@@ -14,6 +14,7 @@ import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { collection, getDocs } from "firebase/firestore";
 import { db, firebase_auth } from "../firebaseConfig";
 import { themes } from "../theme";
+import { formatTemperature, formatTime, formatWind } from "../units";
 
 // ==========================================
 // THEME COLOURS
@@ -40,12 +41,6 @@ const homePalettes = {
 // ==========================================
 // REUSABLE UI COMPONENTS
 // ==========================================
-
-function formatWeatherValue(value, suffix) {
-  return Number.isFinite(value)
-    ? `${Math.round(value)}${suffix}`
-    : "Unavailable";
-}
 
 function WeatherMetric({ label, value, icon, accent }) {
   return (
@@ -223,7 +218,7 @@ function dateLabel(date, now) {
 // HOME SCREEN
 // ==========================================
 
-export default function HomeScreen({ navigation, color }) {
+export default function HomeScreen({ navigation, color, preferences }) {
   const user = firebase_auth.currentUser;
   const uid = user?.uid;
 
@@ -493,7 +488,7 @@ export default function HomeScreen({ navigation, color }) {
             </View>
           ) : next ? (
             <View style={styles.heroBody}>
-              <Text style={styles.heroTime}>{next.time}</Text>
+              <Text style={styles.heroTime}>{formatTime(next.time, preferences.timeFormat)}</Text>
 
               <Text style={styles.heroName}>{next.name}</Text>
 
@@ -568,7 +563,7 @@ export default function HomeScreen({ navigation, color }) {
               <View style={styles.weatherSummary}>
                 <View style={styles.weatherDetails}>
                   <Text style={styles.temperature}>
-                    {formatWeatherValue(weather.temperature_2m, "°C")}
+                    {formatTemperature(weather.temperature_2m, preferences.tempUnit)}
                   </Text>
 
                   <Text style={styles.condition}>{weatherDisplay.label}</Text>
@@ -601,14 +596,14 @@ export default function HomeScreen({ navigation, color }) {
               <View style={styles.metricsRow}>
                 <WeatherMetric
                   label="Feels like"
-                  value={formatWeatherValue(weather.apparent_temperature, "°C")}
+                  value={formatTemperature(weather.apparent_temperature, preferences.tempUnit)}
                   icon="thermometer-outline"
                   accent={accent}
                 />
 
                 <WeatherMetric
                   label="Wind"
-                  value={formatWeatherValue(weather.wind_speed_10m, " km/h")}
+                  value={formatWind(weather.wind_speed_10m, preferences.windUnit)}
                   icon="speedometer-outline"
                   accent={accent}
                 />
@@ -726,7 +721,7 @@ export default function HomeScreen({ navigation, color }) {
                 </View>
 
                 <Text style={[styles.commuteTime, { color: dark }]}>
-                  {commute.time}
+                  {formatTime(commute.time, preferences.timeFormat)}
                 </Text>
               </View>
             ))

@@ -23,6 +23,7 @@ import {
 } from "firebase/firestore";
 
 import { db, firebase_auth } from "../firebaseConfig";
+import { formatTime } from "../units";
 import { themes } from "../theme";
 
 // ==========================================
@@ -99,7 +100,7 @@ function FormField({ label, ...props }) {
 // SCHEDULE SCREEN
 // ==========================================
 
-export default function ScheduleScreen({ color }) {
+export default function ScheduleScreen({ color, preferences }) {
   const scrollRef = useRef(null);
 
   const uid = firebase_auth.currentUser?.uid;
@@ -750,7 +751,7 @@ export default function ScheduleScreen({ color }) {
                 </View>
 
                 <Text style={[styles.commuteTime, { color: dark }]}>
-                  {commute.time}
+                  {formatTime(commute.time, preferences.timeFormat)}
                 </Text>
               </View>
 

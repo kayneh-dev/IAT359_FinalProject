@@ -5,6 +5,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 
 import MapView, { Marker } from "react-native-maps";
 import { addDoc, collection, deleteDoc, doc, getDocs } from "firebase/firestore";
 import { db } from "../firebaseConfig";
+import { Ionicons } from "@react-native-vector-icons/ionicons";
 import GtfsRealtimeBindings from "gtfs-realtime-bindings";
 import { routeNames } from "../translinkRoutes";
 
@@ -208,42 +209,71 @@ export default function MapScreen({ color }) {
         : (<Text>getting location...</Text>)}
          {/* long press -> test mode on/off */}
          <Text style={styles.batteryText} onLongPress={() => setTestLow(!testLow)}>Battery {Math.round(batteryLevel*100)}%{isBatteryLow ? " - low, buses update every 30s" : ""}{testLow ? " (test)" : ""}</Text>
-      <View style={styles.card}>
-        <ScrollView showsVerticalScrollIndicator={false}>
+      {/* bottom area: locate button + card. box-none lets touches reach the map */}
+      <View style={styles.bottomArea} pointerEvents="box-none">
+        <Pressable style={styles.locateButton} onPress={updateLocation}>
+          <Ionicons name="locate-outline" size={24} color={color} />
+        </Pressable>
+
+        <View style={styles.card}>
           {selectedStop ? (
-            <View style={styles.section}>
-              <Text style={styles.stopName}>{selectedStop.tags.name}</Text>
-              <Text style={styles.stopInfo}>Stop #{selectedStop.tags.ref}</Text>
-              <Text style={styles.stopInfo}>Routes: {selectedStop.tags.route_ref}</Text>
-              <Pressable style={[styles.button, { borderColor: color }]} onPress={saveFavourite}>
-                <Text style={[styles.buttonText, { color }]}>Save Stop</Text>
+            // selected stop details
+            <View>
+              <View style={styles.cardHeader}>
+                <View style={styles.rowText}>
+                  <Text style={styles.stopName}>{selectedStop.tags.name || "Bus stop"}</Text>
+                  <Text style={styles.stopInfo}>Bus stop · Stop #{selectedStop.tags.ref || "N/A"}</Text>
+                </View>
+                <Pressable onPress={() => setSelectedStop(null)} hitSlop={12}>
+                  <Ionicons name="close" size={22} color={color} />
+                </Pressable>
+              </View>
+
+              {/* "145;144" -> one badge each */}
+              <View style={styles.badges}>
+                {(selectedStop.tags.route_ref || "").split(/[;,]/).filter(Boolean).map((route) => (
+                  <View key={route} style={[styles.badge, { backgroundColor: color + "1A" }]}>
+                    <Text style={[styles.badgeText, { color }]}>{route.trim()}</Text>
+                  </View>
+                ))}
+              </View>
+
+              <Pressable style={[styles.saveButton, { borderColor: color }]} onPress={saveFavourite}>
+                <Ionicons name="bookmark-outline" size={18} color={color} />
+                <Text style={[styles.saveText, { color }]}>Save Stop</Text>
               </Pressable>
             </View>
-          ) : null}
+          ) : (
+            // saved + nearby lists
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <Text style={styles.heading}>Saved stops</Text>
+              {favourites.length === 0 ? <Text style={styles.emptyText}>No saved stops yet.</Text> : null}
+              {favourites.map((item) => (
+                <View key={item.id} style={styles.row}>
+                  <TouchableOpacity style={styles.rowText} onPress={() => moveToFavourite(item)}>
+                    <Text style={styles.rowName}>{item.name || "Bus stop"}</Text>
+                    <Text style={styles.stopInfo}>Stop #{item.ref || "N/A"}</Text>
+                  </TouchableOpacity>
+                  <Pressable style={[styles.deleteButton, { borderColor: color }]} onPress={() => deleteFavourite(item.id)}>
+                    <Ionicons name="trash-outline" size={18} color={color} />
+                  </Pressable>
+                </View>
+              ))}
 
-          <Text style={styles.heading}>Saved stops</Text>
-          {favourites.map((item) => (
-            <View key={item.id} style={styles.row}>
-              <TouchableOpacity style={{ flex: 1 }} onPress={() => moveToFavourite(item)}>
-                <Text>{item.name} ({item.ref})</Text>
-              </TouchableOpacity>
-              <Pressable style={[styles.smallButton, { borderColor: color }]} onPress={() => deleteFavourite(item.id)}>
-                <Text style={[styles.buttonText, { color }]}>Delete</Text>
-              </Pressable>
-            </View>
-          ))}
-
-          <Text style={styles.heading}>Nearby stops</Text>
-          {stops.map((item) => (
-            <TouchableOpacity key={item.id} style={styles.row} onPress={() => setSelectedStop(item)}>
-              <Text>{item.tags.name} ({item.tags.ref})</Text>
-            </TouchableOpacity>
-          ))}
-
-          <Pressable style={[styles.button, { borderColor: color }]} onPress={updateLocation}>
-            <Text style={[styles.buttonText, { color }]}>Refresh stops</Text>
-          </Pressable>
-        </ScrollView>
+              <Text style={[styles.heading, styles.nearbyHeading]}>Nearby stops</Text>
+              {stops.length === 0 ? <Text style={styles.emptyText}>No nearby stops found.</Text> : null}
+              {stops.map((item) => (
+                <TouchableOpacity key={item.id} style={styles.row} onPress={() => setSelectedStop(item)}>
+                  <View style={styles.rowText}>
+                    <Text style={styles.rowName}>{item.tags.name || "Bus stop"}</Text>
+                    <Text style={styles.stopInfo}>Stop #{item.tags.ref || "N/A"}</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={color} />
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          )}
+        </View>
       </View>
     </View>
   );
@@ -253,24 +283,66 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "white" },
   map: { flex: 1 },
   batteryText: { position: "absolute",top: 60,left: 16,color: "red",padding: 4,backgroundColor: "white" },
-  card: {
+  // covers the screen, content sits at the bottom
+  bottomArea: {
     position: "absolute",
-    left: 16,
-    right: 16,
-    bottom: 16,
-    height: "40%",
-    backgroundColor: "white",
-    borderRadius: 16,
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+    justifyContent: "flex-end",
     padding: 16,
   },
-  section: { marginBottom: 12 },
-  stopName: { fontSize: 18, fontWeight: "bold" },
-  stopInfo: { color: "grey", marginTop: 2 },
-  heading: { fontSize: 16, fontWeight: "bold", marginTop: 8, marginBottom: 4 },
-  row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 6 },
-  button: { borderWidth: 1.5, borderRadius: 12, paddingVertical: 12, alignItems: "center", marginTop: 10 },
-  smallButton: { borderWidth: 1.5, borderRadius: 10, paddingVertical: 6, paddingHorizontal: 14 },
-  buttonText: { fontWeight: "bold" },
+  locateButton: {
+    alignSelf: "flex-end",
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "lightgrey",
+    backgroundColor: "white",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 12,
+  },
+  card: {
+    maxHeight: "40%",
+    backgroundColor: "white",
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: "lightgrey",
+    padding: 18,
+  },
+  cardHeader: { flexDirection: "row", alignItems: "center" },
+  stopName: { fontSize: 19, fontWeight: "bold" },
+  stopInfo: { color: "grey", fontSize: 13, marginTop: 3 },
+  badges: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 14 },
+  badge: { borderRadius: 8, paddingVertical: 8, paddingHorizontal: 12 },
+  badgeText: { fontSize: 15, fontWeight: "bold" },
+  saveButton: {
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 8,
+    borderWidth: 1.5,
+    borderRadius: 12,
+    paddingVertical: 13,
+    marginTop: 16,
+  },
+  saveText: { fontSize: 16, fontWeight: "bold" },
+  heading: { fontSize: 17, fontWeight: "bold", marginBottom: 4 },
+  nearbyHeading: { marginTop: 16 },
+  emptyText: { color: "grey", paddingVertical: 8 },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: "lightgrey",
+  },
+  rowText: { flex: 1, marginRight: 10 },
+  rowName: { fontSize: 15, fontWeight: "600" },
+  deleteButton: { borderWidth: 1.5, borderRadius: 10, padding: 8 },
   bus: { alignItems: "center", backgroundColor: "white", borderRadius: 3, paddingHorizontal: 1 },
   busIcon: { fontSize: 11, lineHeight: 13 },
   busText: { fontSize: 7, fontWeight: "bold", lineHeight: 8 },
