@@ -20,7 +20,7 @@ import MapView, { Marker } from "react-native-maps";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 
 import { firebase_auth } from "../firebaseConfig";
-import { themes } from "../theme";
+import { useThemedStyles } from "../theme";
 import { defaultPreferences, formatTimestamp } from "../units";
 import { routeNames } from "../translinkRoutes";
 import { fetchTranslinkFeed, getUpcomingArrivals } from "../translinkRealtime";
@@ -31,11 +31,6 @@ import { useSavedStops, saveFavourite, removeFavourite } from "../savedStops";
 // THEME COLOURS AND HELPER FUNCTIONS
 // ==========================================
 
-const palettes = {
-  [themes.red]: { primary: "#CC0633", dark: "#A6192E", tint: "#FCEEF1" },
-  [themes.blue]: { primary: "#245C7C", dark: "#17435E", tint: "#EAF3F8" },
-  [themes.green]: { primary: "#24613C", dark: "#19472C", tint: "#EDF5EF" },
-};
 
 // Default map area when the user's GPS is unavailable.
 // This is a map centre, not the user's actual location.
@@ -127,12 +122,9 @@ function useTransitPolling(enabled, endpoint, interval, onFeed, onError) {
 // ==========================================
 
 export default function MapScreen({ color, preferences = defaultPreferences }) {
+  const { palette, styles } = useThemedStyles(createStyles);
   const uid = firebase_auth.currentUser?.uid;
-  const {
-    primary: accent,
-    dark,
-    tint,
-  } = palettes[color] ?? palettes[themes.red];
+  const { accent, dark, tint } = palette;
   const isFocused = useIsFocused();
 
   // Map and native device state
@@ -152,8 +144,8 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
   const [arrivalResult, setArrivalResult] = useState(null);
   const [clock, setClock] = useState(Date.now());
   const [batteryLevel, setBatteryLevel] = useState(1);
-  const [testLow, setTestLow] = useState(false);
-  const isBatteryLow = testLow || batteryLevel <= 0.2;
+  const isBatteryLow = batteryLevel <= 0.2;
+  const conservePower = palette.powerSaving || isBatteryLow;
   const activeScreen = isFocused && appState === "active";
 
   // Personal favourites shared with ScheduleScreen.
@@ -329,7 +321,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
   useTransitPolling(
     activeScreen && validCoordinates(lat, lng),
     "gtfsposition",
-    isBatteryLow ? 30000 : 10000,
+    conservePower ? 30000 : 10000,
     readBuses,
     handleBusError,
   );
@@ -366,7 +358,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
   useTransitPolling(
     activeScreen && !!stopId,
     "gtfsrealtime",
-    isBatteryLow ? 60000 : 30000,
+    conservePower ? 60000 : 30000,
     readArrivals,
     handleArrivalError,
   );
@@ -484,11 +476,14 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
   return (
     <View style={styles.container}>
       {/* Keep the original map and marker functionality. */}
+      {/* Some native providers apply the color scheme only on creation. */}
       <MapView
+        key={palette.powerSaving ? "dark-map" : "light-map"}
+        userInterfaceStyle={palette.powerSaving ? "dark" : "light"}
         style={styles.map}
         region={region}
         onRegionChangeComplete={(nextRegion) => setRegion(nextRegion)}
-        showsUserLocation={!!currentLocation}
+        showsUserLocation={activeScreen && !!currentLocation}
       >
         {currentLocation && (
           <Marker
@@ -544,31 +539,25 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
 
       {/* Battery indicator and location status */}
       <View style={styles.topPanel}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Battery status. Long press to test low battery."
-          onLongPress={() => setTestLow((value) => !value)}
-          style={styles.statusCard}
-        >
+        <View style={styles.statusCard}>
           <Ionicons
             name={
               isBatteryLow ? "battery-dead-outline" : "battery-full-outline"
             }
             size={20}
-            color={isBatteryLow ? "#A6192E" : accent}
+            color={isBatteryLow ? palette.danger : accent}
           />
           <View style={styles.flex}>
             <Text style={styles.batteryText}>
               Battery {Math.round(batteryLevel * 100)}%
-              {testLow ? " (test)" : ""}
             </Text>
-            {isBatteryLow && (
+            {conservePower && (
               <Text style={styles.smallText}>
-                Low battery · slower live updates
+                {palette.powerSaving ? "Power saving mode" : "Low battery"} · slower live updates
               </Text>
             )}
           </View>
-        </Pressable>
+        </View>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Refresh current location"
@@ -632,7 +621,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
                 style={styles.iconButton}
                 onPress={() => setSelectedStop(null)}
               >
-                <Ionicons name="close-outline" size={25} color="#54585A" />
+                <Ionicons name="close-outline" size={25} color={palette.muted} />
               </Pressable>
             </View>
 
@@ -753,7 +742,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
                       <Ionicons
                         name="trash-outline"
                         size={18}
-                        color="#A6192E"
+                        color={palette.danger}
                       />
                       <Text style={styles.removeText}>
                         {deletingId === savedFavourite.id
@@ -769,7 +758,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
                   disabled={busy || !officialSelected || !uid}
                   style={[
                     styles.primaryButton,
-                    { backgroundColor: accent },
+                    { backgroundColor: palette.primary },
                     (busy || !officialSelected || !uid) && styles.dimmed,
                   ]}
                   onPress={() => openSaveForm(officialSelected)}
@@ -844,7 +833,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
                     <Ionicons
                       name="chevron-forward"
                       size={17}
-                      color="#54585A"
+                      color={palette.muted}
                     />
                   </Pressable>
                   {!!fav.description && (
@@ -882,7 +871,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
                         <Ionicons
                           name="trash-outline"
                           size={20}
-                          color="#A6192E"
+                          color={palette.danger}
                         />
                       )}
                     </Pressable>
@@ -919,7 +908,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
                     #{stop.ref} · {Math.round(stop.distance)} m · {stop.routes}
                   </Text>
                 </View>
-                <Ionicons name="chevron-forward" size={16} color="#54585A" />
+                <Ionicons name="chevron-forward" size={16} color={palette.muted} />
               </Pressable>
             ))}
             <Pressable
@@ -949,7 +938,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
       <Modal
         visible={!!formStop}
         transparent
-        animationType="fade"
+        animationType={palette.powerSaving ? "none" : "fade"}
         onRequestClose={closeSaveForm}
       >
         <KeyboardAvoidingView
@@ -972,7 +961,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
                   onPress={closeSaveForm}
                   style={styles.iconButton}
                 >
-                  <Ionicons name="close-outline" size={25} color="#54585A" />
+                  <Ionicons name="close-outline" size={25} color={palette.muted} />
                 </Pressable>
               </View>
               <View style={[styles.formStop, { backgroundColor: tint }]}>
@@ -989,7 +978,8 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
                 accessibilityLabel="Custom stop name"
                 style={styles.input}
                 placeholder="e.g. School bus"
-                placeholderTextColor="#737373"
+                placeholderTextColor={palette.placeholder}
+                keyboardAppearance={palette.powerSaving ? "dark" : "light"}
                 value={customName}
                 onChangeText={setCustomName}
                 maxLength={60}
@@ -1003,7 +993,8 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
                 accessibilityLabel="Stop description"
                 style={[styles.input, styles.descriptionInput]}
                 placeholder="e.g. My usual bus to SFU"
-                placeholderTextColor="#737373"
+                placeholderTextColor={palette.placeholder}
+                keyboardAppearance={palette.powerSaving ? "dark" : "light"}
                 value={description}
                 onChangeText={setDescription}
                 maxLength={240}
@@ -1020,7 +1011,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
                 onPress={submitFavourite}
                 style={[
                   styles.primaryButton,
-                  { backgroundColor: accent },
+                  { backgroundColor: palette.primary },
                   saving && styles.dimmed,
                 ]}
               >
@@ -1053,245 +1044,247 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
 // STYLES
 // ==========================================
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "white" },
-  map: { flex: 1 },
-  flex: { flex: 1, minWidth: 0 },
-  dimmed: { opacity: 0.55 },
-  topPanel: {
-    position: "absolute",
-    top: 60,
-    left: 16,
-    right: 16,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  statusCard: {
-    flex: 1,
-    backgroundColor: "white",
-    borderRadius: 12,
-    padding: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "#D8D8D8",
-  },
-  batteryText: { fontSize: 13, color: "#252525", fontWeight: "700" },
-  locateButton: {
-    backgroundColor: "white",
-    borderRadius: 12,
-    width: 46,
-    height: 46,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "#D8D8D8",
-  },
-  statusNotice: {
-    position: "absolute",
-    top: 136,
-    left: 16,
-    right: 16,
-    backgroundColor: "white",
-    padding: 10,
-    borderRadius: 10,
-    gap: 4,
-  },
+function createStyles(palette) {
+  return StyleSheet.create({
+    container: { flex: 1, backgroundColor: palette.background },
+    map: { flex: 1 },
+    flex: { flex: 1, minWidth: 0 },
+    dimmed: { opacity: 0.55 },
+    topPanel: {
+      position: "absolute",
+      top: 60,
+      left: 16,
+      right: 16,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
+    statusCard: {
+      flex: 1,
+      backgroundColor: palette.surface,
+      borderRadius: 12,
+      padding: 10,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: palette.border,
+    },
+    batteryText: { fontSize: 13, color: palette.text, fontWeight: "700" },
+    locateButton: {
+      backgroundColor: palette.surface,
+      borderRadius: 12,
+      width: 46,
+      height: 46,
+      alignItems: "center",
+      justifyContent: "center",
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: palette.border,
+    },
+    statusNotice: {
+      position: "absolute",
+      top: 136,
+      left: 16,
+      right: 16,
+      backgroundColor: palette.surface,
+      padding: 10,
+      borderRadius: 10,
+      gap: 4,
+    },
 
-  // Bottom sheet and stop details
-  card: {
-    position: "absolute",
-    left: 16,
-    right: 16,
-    bottom: 16,
-    height: "43%",
-    backgroundColor: "white",
-    borderRadius: 20,
-    padding: 14,
-    elevation: 4,
-    shadowColor: "#000",
-    shadowOpacity: 0.15,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 3 },
-  },
-  detailsCard: { height: "52%" },
-  detailsHeader: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 8,
-    marginBottom: 8,
-  },
-  sectionHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 6,
-    marginTop: 4,
-    marginBottom: 8,
-  },
-  heading: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#000000",
-    marginVertical: 4,
-  },
-  stopName: { fontSize: 17, fontWeight: "700", color: "#252525" },
-  alias: { fontSize: 16, fontWeight: "700", marginBottom: 3 },
-  smallText: { fontSize: 12, color: "#54585A", marginTop: 2 },
-  emptyText: {
-    fontSize: 13,
-    color: "#54585A",
-    lineHeight: 18,
-    marginBottom: 8,
-  },
-  description: {
-    color: "#54585A",
-    fontSize: 13,
-    lineHeight: 18,
-    marginVertical: 5,
-  },
-  arrivalRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 9,
-    paddingVertical: 11,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: "#D8D8D8",
-  },
-  routeBadge: {
-    borderRadius: 8,
-    paddingVertical: 5,
-    paddingHorizontal: 9,
-    fontWeight: "700",
-    minWidth: 38,
-    textAlign: "center",
-  },
-  destination: { color: "#252525", fontSize: 13, fontWeight: "600" },
-  buttonText: {
-    fontSize: 15,
-    fontWeight: "700",
-    fontVariant: ["tabular-nums"],
-  },
-  attribution: { color: "#54585A", fontSize: 10, lineHeight: 13, marginTop: 8 },
+    // Bottom sheet and stop details
+    card: {
+      position: "absolute",
+      left: 16,
+      right: 16,
+      bottom: 16,
+      height: "43%",
+      backgroundColor: palette.surface,
+      borderRadius: 20,
+      padding: 14,
+      elevation: 4,
+      shadowColor: "#000",
+      shadowOpacity: 0.15,
+      shadowRadius: 10,
+      shadowOffset: { width: 0, height: 3 },
+    },
+    detailsCard: { height: "52%" },
+    detailsHeader: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: 8,
+      marginBottom: 8,
+    },
+    sectionHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 6,
+      marginTop: 4,
+      marginBottom: 8,
+    },
+    heading: {
+      fontSize: 16,
+      fontWeight: "700",
+      color: palette.text,
+      marginVertical: 4,
+    },
+    stopName: { fontSize: 17, fontWeight: "700", color: palette.text },
+    alias: { fontSize: 16, fontWeight: "700", marginBottom: 3 },
+    smallText: { fontSize: 12, color: palette.muted, marginTop: 2 },
+    emptyText: {
+      fontSize: 13,
+      color: palette.muted,
+      lineHeight: 18,
+      marginBottom: 8,
+    },
+    description: {
+      color: palette.muted,
+      fontSize: 13,
+      lineHeight: 18,
+      marginVertical: 5,
+    },
+    arrivalRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 9,
+      paddingVertical: 11,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: palette.border,
+    },
+    routeBadge: {
+      borderRadius: 8,
+      paddingVertical: 5,
+      paddingHorizontal: 9,
+      fontWeight: "700",
+      minWidth: 38,
+      textAlign: "center",
+    },
+    destination: { color: palette.text, fontSize: 13, fontWeight: "600" },
+    buttonText: {
+      fontSize: 15,
+      fontWeight: "700",
+      fontVariant: ["tabular-nums"],
+    },
+    attribution: { color: palette.muted, fontSize: 10, lineHeight: 13, marginTop: 8 },
 
-  // Saved stop cards and nearby stops
-  favouriteCard: {
-    borderRadius: 12,
-    backgroundColor: "#F7F7F7",
-    padding: 10,
-    marginBottom: 8,
-  },
-  favouriteHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
-  favouriteTitle: { fontSize: 14, fontWeight: "700", color: "#252525" },
-  stopIcon: {
-    width: 35,
-    height: 35,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  nearbyRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: "#D8D8D8",
-  },
-  nearbyTitle: { fontSize: 13, fontWeight: "600", color: "#252525" },
-  savedStatus: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 5,
-    marginTop: 12,
-  },
-  actions: { flexDirection: "row", alignItems: "center", gap: 7, marginTop: 5 },
-  actionButton: {
-    flex: 1,
-    minHeight: 44,
-    borderRadius: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 5,
-  },
-  removeButton: {
-    borderWidth: 1,
-    borderColor: "#E9CDD2",
-    backgroundColor: "white",
-  },
-  removeText: { fontSize: 12, color: "#A6192E", fontWeight: "600" },
-  iconButton: {
-    minWidth: 44,
-    minHeight: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  textButton: { flexGrow: 1, minHeight: 44, justifyContent: "center" },
-  linkText: { fontSize: 13, fontWeight: "700" },
-  primaryButton: {
-    minHeight: 48,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-    flexDirection: "row",
-    gap: 8,
-    marginTop: 12,
-    padding: 10,
-  },
-  primaryText: { color: "white", fontWeight: "700", fontSize: 14 },
+    // Saved stop cards and nearby stops
+    favouriteCard: {
+      borderRadius: 12,
+      backgroundColor: palette.surfaceAlt,
+      padding: 10,
+      marginBottom: 8,
+    },
+    favouriteHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
+    favouriteTitle: { fontSize: 14, fontWeight: "700", color: palette.text },
+    stopIcon: {
+      width: 35,
+      height: 35,
+      borderRadius: 10,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    nearbyRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      paddingVertical: 10,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: palette.border,
+    },
+    nearbyTitle: { fontSize: 13, fontWeight: "600", color: palette.text },
+    savedStatus: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 5,
+      marginTop: 12,
+    },
+    actions: { flexDirection: "row", alignItems: "center", gap: 7, marginTop: 5 },
+    actionButton: {
+      flex: 1,
+      minHeight: 44,
+      borderRadius: 10,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 5,
+    },
+    removeButton: {
+      borderWidth: 1,
+      borderColor: palette.dangerBorder,
+      backgroundColor: palette.surface,
+    },
+    removeText: { fontSize: 12, color: palette.danger, fontWeight: "600" },
+    iconButton: {
+      minWidth: 44,
+      minHeight: 44,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    textButton: { flexGrow: 1, minHeight: 44, justifyContent: "center" },
+    linkText: { fontSize: 13, fontWeight: "700" },
+    primaryButton: {
+      minHeight: 48,
+      borderRadius: 12,
+      alignItems: "center",
+      justifyContent: "center",
+      flexDirection: "row",
+      gap: 8,
+      marginTop: 12,
+      padding: 10,
+    },
+    primaryText: { color: palette.onPrimary, fontWeight: "700", fontSize: 14 },
 
-  // Save/edit modal
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: "#00000066",
-    justifyContent: "center",
-    padding: 20,
-  },
-  modalCard: {
-    backgroundColor: "white",
-    borderRadius: 20,
-    padding: 16,
-    maxHeight: "90%",
-  },
-  modalTitle: {
-    flex: 1,
-    fontSize: 20,
-    fontWeight: "700",
-    color: "#252525",
-    paddingTop: 8,
-  },
-  formStop: { padding: 10, borderRadius: 10, marginBottom: 6 },
-  fieldLabel: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#252525",
-    marginTop: 12,
-    marginBottom: 5,
-  },
-  input: {
-    minHeight: 46,
-    backgroundColor: "#F7F7F7",
-    color: "#252525",
-    padding: 10,
-    borderWidth: 1,
-    borderColor: "#D8D8D8",
-    borderRadius: 10,
-    fontSize: 15,
-  },
-  descriptionInput: { minHeight: 80, textAlignVertical: "top" },
-  cancelButton: { alignItems: "center" },
+    // Save/edit modal
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: "#00000066",
+      justifyContent: "center",
+      padding: 20,
+    },
+    modalCard: {
+      backgroundColor: palette.surface,
+      borderRadius: 20,
+      padding: 16,
+      maxHeight: "90%",
+    },
+    modalTitle: {
+      flex: 1,
+      fontSize: 20,
+      fontWeight: "700",
+      color: palette.text,
+      paddingTop: 8,
+    },
+    formStop: { padding: 10, borderRadius: 10, marginBottom: 6 },
+    fieldLabel: {
+      fontSize: 13,
+      fontWeight: "600",
+      color: palette.text,
+      marginTop: 12,
+      marginBottom: 5,
+    },
+    input: {
+      minHeight: 46,
+      backgroundColor: palette.surfaceAlt,
+      color: palette.text,
+      padding: 10,
+      borderWidth: 1,
+      borderColor: palette.border,
+      borderRadius: 10,
+      fontSize: 15,
+    },
+    descriptionInput: { minHeight: 80, textAlignVertical: "top" },
+    cancelButton: { alignItems: "center" },
 
-  // Original live vehicle marker appearance
-  bus: {
-    alignItems: "center",
-    backgroundColor: "white",
-    borderRadius: 3,
-    paddingHorizontal: 1,
-  },
-  busIcon: { fontSize: 11, lineHeight: 13 },
-  busText: { fontSize: 7, fontWeight: "bold", lineHeight: 8 },
-});
+    // Original live vehicle marker appearance
+    bus: {
+      alignItems: "center",
+      backgroundColor: palette.surface,
+      borderRadius: 3,
+      paddingHorizontal: 1,
+    },
+    busIcon: { fontSize: 11, lineHeight: 13 },
+    busText: { color: palette.text, fontSize: 7, fontWeight: "bold", lineHeight: 8 },
+  });
+}

@@ -1,3 +1,4 @@
+import { useThemedStyles } from "../theme";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { updateProfile } from "firebase/auth";
 import { useState } from "react";
@@ -5,6 +6,7 @@ import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { firebase_auth } from "../firebaseConfig";
 
 export default function EditNameScreen({ navigation, color }) {
+  const { palette, styles } = useThemedStyles(createStyles);
   const [name, setName] = useState(firebase_auth.currentUser?.displayName || "");
   const [saving, setSaving] = useState(false);
 
@@ -27,14 +29,16 @@ export default function EditNameScreen({ navigation, color }) {
   return (
     <View style={styles.container}>
       <Pressable style={styles.backButton} onPress={() => navigation.goBack()}>
-        <Ionicons name="chevron-back" size={20} color={color} />
-        <Text style={[styles.backText, { color }]}>Settings</Text>
+        <Ionicons name="chevron-back" size={20} color={palette.accent} />
+        <Text style={[styles.backText, { color: palette.dark }]}>Settings</Text>
       </Pressable>
 
-      <Text style={[styles.title, { color }]}>Change name</Text>
+      <Text style={[styles.title, { color: palette.dark }]}>Change name</Text>
 
       <Text style={styles.label}>Name</Text>
       <TextInput
+        placeholderTextColor={palette.placeholder}
+        keyboardAppearance={palette.powerSaving ? "dark" : "light"}
         style={styles.input}
         placeholder="Your full name"
         value={name}
@@ -42,7 +46,7 @@ export default function EditNameScreen({ navigation, color }) {
       />
 
       <Pressable
-        style={[styles.button, { backgroundColor: color }]}
+        style={[styles.button, { backgroundColor: palette.primary }]}
         onPress={saveName}
         disabled={saving}
       >
@@ -52,48 +56,54 @@ export default function EditNameScreen({ navigation, color }) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "white",
-    paddingTop: 70,
-    paddingHorizontal: 20,
-  },
-  backButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    alignSelf: "flex-start",
-    marginBottom: 16,
-  },
-  backText: {
-    fontSize: 16,
-    fontWeight: "600",
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: "bold",
-    marginBottom: 20,
-  },
-  label: {
-    fontWeight: "600",
-    marginBottom: 6,
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: "lightgrey",
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginBottom: 16,
-  },
-  button: {
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: "center",
-  },
-  buttonText: {
-    color: "white",
-    fontWeight: "bold",
-    fontSize: 16,
-  },
-});
+function createStyles(palette) {
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: palette.background,
+      paddingTop: 70,
+      paddingHorizontal: 20,
+    },
+    backButton: {
+      flexDirection: "row",
+      alignItems: "center",
+      alignSelf: "flex-start",
+      marginBottom: 16,
+    },
+    backText: {
+      fontSize: 16,
+      fontWeight: "600",
+    },
+    title: {
+      color: palette.text,
+      fontSize: 28,
+      fontWeight: "bold",
+      marginBottom: 20,
+    },
+    label: {
+      color: palette.text,
+      fontWeight: "600",
+      marginBottom: 6,
+    },
+    input: {
+      backgroundColor: palette.surface,
+      color: palette.text,
+      borderWidth: 1,
+      borderColor: palette.border,
+      borderRadius: 12,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      marginBottom: 16,
+    },
+    button: {
+      borderRadius: 12,
+      paddingVertical: 14,
+      alignItems: "center",
+    },
+    buttonText: {
+      color: palette.onPrimary,
+      fontWeight: "bold",
+      fontSize: 16,
+    },
+  });
+}

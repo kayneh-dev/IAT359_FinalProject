@@ -28,7 +28,7 @@ import {
 } from "firebase/firestore";
 
 import { db, firebase_auth } from "../firebaseConfig";
-import { themes } from "../theme";
+import { useThemedStyles } from "../theme";
 import { defaultPreferences, formatTime } from "../units";
 import { getNearbyTranslinkStops, getTranslinkStop } from "../translinkStops";
 import { useSavedStops } from "../savedStops";
@@ -46,23 +46,6 @@ import {
 // ==========================================
 
 // Match the colours used on HomeScreen.
-const palettes = {
-  [themes.red]: {
-    primary: "#CC0633",
-    dark: "#A6192E",
-    tint: "#FCEEF1",
-  },
-  [themes.blue]: {
-    primary: "#245C7C",
-    dark: "#17435E",
-    tint: "#EAF3F8",
-  },
-  [themes.green]: {
-    primary: "#24613C",
-    dark: "#19472C",
-    tint: "#EDF5EF",
-  },
-};
 
 // ==========================================
 // WEEKDAY DATA
@@ -204,6 +187,7 @@ function getSavedLocation(commute, field) {
 // ==========================================
 
 function FormField({ label, ...props }) {
+  const { palette, styles } = useThemedStyles(createStyles);
   return (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>{label}</Text>
@@ -211,7 +195,8 @@ function FormField({ label, ...props }) {
       <TextInput
         style={styles.input}
         accessibilityLabel={label}
-        placeholderTextColor="#737373"
+        placeholderTextColor={palette.placeholder}
+        keyboardAppearance={palette.powerSaving ? "dark" : "light"}
         {...props}
       />
     </View>
@@ -244,6 +229,7 @@ function LocationField({
   dark,
   tint,
 }) {
+  const { palette, styles } = useThemedStyles(createStyles);
   return (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>{label}</Text>
@@ -253,7 +239,8 @@ function LocationField({
         <TextInput
           style={[styles.input, styles.locationInput]}
           placeholder={placeholder}
-          placeholderTextColor="#737373"
+          placeholderTextColor={palette.placeholder}
+          keyboardAppearance={palette.powerSaving ? "dark" : "light"}
           accessibilityLabel={label}
           value={value}
           onChangeText={onChangeText}
@@ -273,7 +260,7 @@ function LocationField({
           onPress={onSearch}
           style={[
             styles.searchButton,
-            { backgroundColor: accent },
+            { backgroundColor: palette.primary },
 
             (disabled || !value.trim()) && styles.dimmed,
           ]}
@@ -339,7 +326,7 @@ function LocationField({
                 </Text>
               </View>
 
-              <Ionicons name="chevron-forward" size={17} color="#54585A" />
+              <Ionicons name="chevron-forward" size={17} color={palette.muted} />
             </Pressable>
           ))}
         </View>
@@ -406,6 +393,7 @@ function SavedPlacePicker({
   dark,
   tint,
 }) {
+  const { palette, styles } = useThemedStyles(createStyles);
   const [expanded, setExpanded] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const visiblePlaces = showAll
@@ -433,7 +421,7 @@ function SavedPlacePicker({
           <Text style={styles.resultName}>{place.name}</Text>
           <Text style={styles.smallText}>{place.address}</Text>
         </View>
-        <Ionicons name="chevron-forward" size={16} color="#54585A" />
+        <Ionicons name="chevron-forward" size={16} color={palette.muted} />
       </Pressable>
     );
   }
@@ -511,6 +499,7 @@ function SavedPlacesPanel({
   dark,
   tint,
 }) {
+  const { palette, styles } = useThemedStyles(createStyles);
   const [expanded, setExpanded] = useState(true);
   const [showAll, setShowAll] = useState(false);
   const places = showAll ? savedPlaces.items : savedPlaces.items.slice(0, 3);
@@ -606,7 +595,7 @@ function SavedPlacesPanel({
                   onPress={() => onDelete(place)}
                   style={styles.iconButton}
                 >
-                  <Ionicons name="trash-outline" size={19} color="#A6192E" />
+                  <Ionicons name="trash-outline" size={19} color={palette.danger} />
                 </Pressable>
               </View>
             ))
@@ -658,6 +647,7 @@ function SavedPlacesPanel({
 // Keep the editor's state separate from the commute form. Opening it
 // from a selected origin or destination does not clear the commute.
 function SavedPlaceEditor({ uid, initial, onClose, accent, dark, tint }) {
+  const { palette, styles } = useThemedStyles(createStyles);
   const [name, setName] = useState(initial.name || "");
   const [category, setCategory] = useState(initial.category || "other");
   const [query, setQuery] = useState(initial.location?.address || "");
@@ -779,7 +769,7 @@ function SavedPlaceEditor({ uid, initial, onClose, accent, dark, tint }) {
   return (
     <Modal
       visible
-      animationType="slide"
+      animationType={palette.powerSaving ? "none" : "slide"}
       presentationStyle="pageSheet"
       onRequestClose={() => {
         if (!lock.current) onClose();
@@ -805,7 +795,7 @@ function SavedPlaceEditor({ uid, initial, onClose, accent, dark, tint }) {
                 disabled={busy}
                 style={styles.iconButton}
               >
-                <Ionicons name="close-outline" size={25} color="#54585A" />
+                <Ionicons name="close-outline" size={25} color={palette.muted} />
               </Pressable>
             </View>
             <FormField
@@ -838,7 +828,7 @@ function SavedPlaceEditor({ uid, initial, onClose, accent, dark, tint }) {
                     <Ionicons
                       name={item.icon}
                       size={20}
-                      color={selected ? dark : "#54585A"}
+                      color={selected ? dark : palette.muted}
                     />
                     <Text style={[styles.dayText, selected && { color: dark }]}>
                       {item.label}
@@ -889,7 +879,7 @@ function SavedPlaceEditor({ uid, initial, onClose, accent, dark, tint }) {
               disabled={busy || !location || !name.trim()}
               style={[
                 styles.primaryButton,
-                { backgroundColor: accent },
+                { backgroundColor: palette.primary },
                 (busy || !location || !name.trim()) && styles.dimmed,
               ]}
             >
@@ -939,6 +929,7 @@ function BoardingStopField({
   tint,
   savedStops,
 }) {
+  const { palette, styles } = useThemedStyles(createStyles);
   const [stopSearch, setStopSearch] = useState("");
   const [showAllStops, setShowAllStops] = useState(false);
   const [showAllSaved, setShowAllSaved] = useState(false);
@@ -1108,7 +1099,7 @@ function BoardingStopField({
                     <Ionicons
                       name="chevron-forward"
                       size={17}
-                      color="#54585A"
+                      color={palette.muted}
                     />
                   </Pressable>
                 ))}
@@ -1136,7 +1127,8 @@ function BoardingStopField({
             <TextInput
               style={[styles.input, styles.locationInput]}
               placeholder="Stop number (e.g. 59314)"
-              placeholderTextColor="#737373"
+              placeholderTextColor={palette.placeholder}
+              keyboardAppearance={palette.powerSaving ? "dark" : "light"}
               accessibilityLabel="Public bus stop number"
               keyboardType="number-pad"
               value={stopSearch}
@@ -1151,7 +1143,7 @@ function BoardingStopField({
               onPress={findStop}
               style={[
                 styles.searchButton,
-                { backgroundColor: accent },
+                { backgroundColor: palette.primary },
                 (disabled || !stopSearch.trim()) && styles.dimmed,
               ]}
             >
@@ -1193,7 +1185,7 @@ function BoardingStopField({
                       <Ionicons
                         name="chevron-forward"
                         size={17}
-                        color="#54585A"
+                        color={palette.muted}
                       />
                     </Pressable>
                   ))}
@@ -1246,7 +1238,7 @@ function BoardingStopField({
                   style={[
                     styles.routeOption,
                     selected && {
-                      backgroundColor: accent,
+                      backgroundColor: palette.primary,
                       borderColor: accent,
                     },
                   ]}
@@ -1280,6 +1272,7 @@ function BoardingStopField({
 // ==========================================
 
 export default function ScheduleScreen({ color, preferences = defaultPreferences }) {
+  const { palette, styles } = useThemedStyles(createStyles);
   const scrollRef = useRef(null);
 
   const uid = firebase_auth.currentUser?.uid;
@@ -1294,11 +1287,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
   const [deletingPlace, setDeletingPlace] = useState(false);
   const placeDeleteLock = useRef(false);
 
-  const {
-    primary: accent,
-    dark,
-    tint,
-  } = palettes[color] ?? palettes[themes.red];
+  const { accent, dark, tint } = palette;
 
   // ==========================================
   // STATE MANAGEMENT
@@ -1989,7 +1978,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
               disabled={busy}
               style={({ pressed }) => [
                 styles.primaryButton,
-                { backgroundColor: accent },
+                { backgroundColor: palette.primary },
 
                 (pressed || busy) && styles.dimmed,
               ]}
@@ -2016,7 +2005,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
                   disabled={busy}
                   style={styles.iconButton}
                 >
-                  <Ionicons name="close-outline" size={25} color="#54585A" />
+                  <Ionicons name="close-outline" size={25} color={palette.muted} />
                 </Pressable>
               </View>
 
@@ -2148,7 +2137,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
                         styles.dayButton,
 
                         selected && {
-                          backgroundColor: accent,
+                          backgroundColor: palette.primary,
                           borderColor: accent,
                         },
                       ]}
@@ -2173,7 +2162,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
                 disabled={busy || loading}
                 style={[
                   styles.primaryButton,
-                  { backgroundColor: accent },
+                  { backgroundColor: palette.primary },
 
                   (busy || loading) && styles.dimmed,
                 ]}
@@ -2239,7 +2228,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
                   { borderColor: accent },
 
                   filterDay === null && {
-                    backgroundColor: accent,
+                    backgroundColor: palette.primary,
                   },
                 ]}
               >
@@ -2276,7 +2265,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
                       styles.dayButton,
 
                       selected && {
-                        backgroundColor: accent,
+                        backgroundColor: palette.primary,
                         borderColor: accent,
                       },
                     ]}
@@ -2446,7 +2435,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
                       <Ionicons
                         name="information-circle-outline"
                         size={17}
-                        color="#54585A"
+                        color={palette.muted}
                       />
 
                       <Text style={styles.smallText}>
@@ -2562,7 +2551,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
                       <Ionicons
                         name="trash-outline"
                         size={18}
-                        color="#A6192E"
+                        color={palette.danger}
                       />
 
                       <Text style={styles.deleteText}>
@@ -2594,511 +2583,513 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
 // STYLES
 // ==========================================
 
-const styles = StyleSheet.create({
-  // ==========================================
-  // SAVED PLACES
-  // ==========================================
-
-  placeToggle: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    minHeight: 44,
-    borderRadius: 10,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-  },
-
-  placeOption: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    minHeight: 54,
-    paddingVertical: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: "#E0E0E0",
-  },
-
-  placeIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  placeCategoryRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-  },
-
-  placeCategory: {
-    flexGrow: 1,
-    minWidth: 56,
-    minHeight: 58,
-    gap: 4,
-    borderWidth: 1,
-    borderColor: "#D8D8D8",
-    borderRadius: 10,
-    padding: 8,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  placeModal: {
-    flex: 1,
-    backgroundColor: "#F2F2F2",
-  },
-
-  placeModalContent: {
-    paddingHorizontal: 16,
-    paddingTop: Platform.OS === "android" ? 36 : 20,
-    paddingBottom: 36,
-  },
-
-  screen: {
-    flex: 1,
-    backgroundColor: "#F2F2F2",
-  },
-
-  scrollContent: {
-    paddingBottom: 36,
-  },
-
-  // ==========================================
-  // HEADER
-  // ==========================================
-
-  header: {
-    paddingTop: 64,
-    paddingHorizontal: 20,
-    paddingBottom: 20,
-    backgroundColor: "white",
-  },
-
-  title: {
-    fontSize: 28,
-    fontWeight: "bold",
-  },
-
-  subtitle: {
-    color: "#54585A",
-    marginTop: 5,
-  },
-
-  // ==========================================
-  // MAIN DASHBOARD
-  // ==========================================
-
-  dashboard: {
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    gap: 14,
-  },
-
-  card: {
-    backgroundColor: "white",
-    borderRadius: 20,
-    padding: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "#E0E0E0",
-    gap: 12,
-  },
-
-  rowBetween: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-  },
-
-  flex: {
-    flex: 1,
-  },
-
-  sectionTitle: {
-    fontSize: 17,
-    fontWeight: "700",
-    color: "#000000",
-  },
-
-  smallText: {
-    fontSize: 12,
-    color: "#54585A",
-    marginTop: 3,
-  },
-
-  // ==========================================
-  // PRIMARY BUTTONS
-  // ==========================================
-
-  primaryButton: {
-    minHeight: 52,
-    borderRadius: 14,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    padding: 12,
-  },
-
-  primaryText: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: "white",
-  },
-
-  dimmed: {
-    opacity: 0.55,
-  },
-
-  iconButton: {
-    minWidth: 44,
-    minHeight: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  // ==========================================
-  // FORM INPUTS
-  // ==========================================
-
-  field: {
-    gap: 6,
-  },
-
-  fieldLabel: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#252525",
-  },
-
-  input: {
-    minHeight: 46,
-    backgroundColor: "#F7F7F7",
-    borderWidth: 1,
-    borderColor: "#D8D8D8",
-    borderRadius: 11,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    color: "#000000",
-    fontSize: 15,
-  },
-
-  helperText: {
-    fontSize: 11,
-    color: "#54585A",
-    lineHeight: 16,
-  },
-
-  // ==========================================
-  // LOCATION SEARCH
-  // ==========================================
-
-  locationInputRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-
-  locationInput: {
-    flex: 1,
-    minWidth: 0,
-  },
-
-  searchButton: {
-    width: 46,
-    height: 46,
-    borderRadius: 11,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  locationAction: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-    minHeight: 32,
-  },
-
-  resultsBox: {
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#D8D8D8",
-    borderRadius: 12,
-    paddingHorizontal: 10,
-  },
-
-  resultsTitle: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#54585A",
-    paddingTop: 10,
-    paddingBottom: 5,
-  },
-
-  resultRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 9,
-    paddingVertical: 12,
-  },
-
-  resultDivider: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: "#D8D8D8",
-  },
-
-  resultName: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#252525",
-  },
-
-  selectedLocation: {
-    padding: 11,
-    borderRadius: 11,
-    gap: 4,
-  },
-
-  clearLocation: {
-    minHeight: 36,
-    justifyContent: "center",
-    alignSelf: "flex-start",
-  },
-
-  locationStatus: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-  },
-
-  // ==========================================
-  // BOARDING STOP AND ROUTE SELECTION
-  // ==========================================
-
-  boardingSection: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: "#D8D8D8",
-    paddingTop: 12,
-    gap: 9,
-  },
-
-  routeOptions: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-  },
-
-  routeOption: {
-    minHeight: 44,
-    minWidth: 44,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 12,
-    borderWidth: 1,
-    borderColor: "#D8D8D8",
-    borderRadius: 10,
-  },
-
-  // ==========================================
-  // WEEKDAY BUTTONS AND FILTER
-  // ==========================================
-
-  // Keep all seven days in the same row.
-  daysRow: {
-    flexDirection: "row",
-    flexWrap: "nowrap",
-    gap: 4,
-  },
-
-  dayButton: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 44,
-    borderWidth: 1,
-    borderColor: "#D8D8D8",
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 0,
-  },
-
-  dayText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#54585A",
-  },
-
-  selectedText: {
-    color: "white",
-  },
-
-  allButton: {
-    minHeight: 44,
-    justifyContent: "center",
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-  },
-
-  refreshButton: {
-    width: 44,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 22,
-  },
-
-  // ==========================================
-  // SAVED COMMUTE CARDS
-  // ==========================================
-
-  commuteHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 10,
-  },
-
-  commuteIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  commuteName: {
-    fontSize: 17,
-    fontWeight: "700",
-    color: "#000000",
-  },
-
-  commuteTime: {
-    fontSize: 25,
-    fontWeight: "700",
-    fontVariant: ["tabular-nums"],
-  },
-
-  routeRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-  },
-
-  routeText: {
-    flex: 1,
-    color: "#252525",
-    fontSize: 14,
-  },
-
-  // ==========================================
-  // RECURRING WEEKDAY INDICATORS
-  // ==========================================
-
-  repeatBox: {
-    backgroundColor: "#F7F7F7",
-    borderRadius: 11,
-    padding: 10,
-    gap: 6,
-  },
-
-  repeatRow: {
-    flexDirection: "row",
-    flexWrap: "nowrap",
-    gap: 4,
-  },
-
-  repeatChip: {
-    flex: 1,
-    minWidth: 0,
-    alignItems: "center",
-    borderRadius: 7,
-    paddingVertical: 6,
-    backgroundColor: "#EAEAEA",
-  },
-
-  repeatText: {
-    fontSize: 11,
-    color: "#54585A",
-  },
-
-  // ==========================================
-  // EDIT AND DELETE BUTTONS
-  // ==========================================
-
-  actionsRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 9,
-  },
-
-  actionButton: {
-    flexGrow: 1,
-    flexBasis: 100,
-    minHeight: 44,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    paddingHorizontal: 8,
-    borderRadius: 10,
-  },
-
-  deleteButton: {
-    borderWidth: 1,
-    borderColor: "#E9CDD2",
-    backgroundColor: "white",
-  },
-
-  linkText: {
-    fontSize: 13,
-    fontWeight: "700",
-  },
-
-  deleteText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#A6192E",
-  },
-
-  // ==========================================
-  // LOADING, EMPTY, AND ERROR STATES
-  // ==========================================
-
-  emptyCard: {
-    backgroundColor: "white",
-    borderRadius: 20,
-    padding: 22,
-    alignItems: "center",
-    gap: 8,
-  },
-
-  emptyTitle: {
-    fontSize: 17,
-    fontWeight: "700",
-    color: "#000000",
-    textAlign: "center",
-  },
-
-  emptyText: {
-    fontSize: 13,
-    color: "#54585A",
-    textAlign: "center",
-  },
-
-  textAction: {
-    minHeight: 44,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 8,
-  },
-
-  errorText: {
-    color: "#A6192E",
-    fontSize: 13,
-    textAlign: "center",
-  },
-});
+function createStyles(palette) {
+  return StyleSheet.create({
+    // ==========================================
+    // SAVED PLACES
+    // ==========================================
+
+    placeToggle: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      minHeight: 44,
+      borderRadius: 10,
+      paddingHorizontal: 11,
+      paddingVertical: 8,
+    },
+
+    placeOption: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      minHeight: 54,
+      paddingVertical: 8,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: palette.border,
+    },
+
+    placeIcon: {
+      width: 34,
+      height: 34,
+      borderRadius: 10,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+
+    placeCategoryRow: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 6,
+    },
+
+    placeCategory: {
+      flexGrow: 1,
+      minWidth: 56,
+      minHeight: 58,
+      gap: 4,
+      borderWidth: 1,
+      borderColor: palette.border,
+      borderRadius: 10,
+      padding: 8,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+
+    placeModal: {
+      flex: 1,
+      backgroundColor: palette.background,
+    },
+
+    placeModalContent: {
+      paddingHorizontal: 16,
+      paddingTop: Platform.OS === "android" ? 36 : 20,
+      paddingBottom: 36,
+    },
+
+    screen: {
+      flex: 1,
+      backgroundColor: palette.background,
+    },
+
+    scrollContent: {
+      paddingBottom: 36,
+    },
+
+    // ==========================================
+    // HEADER
+    // ==========================================
+
+    header: {
+      paddingTop: 64,
+      paddingHorizontal: 20,
+      paddingBottom: 20,
+      backgroundColor: palette.surface,
+    },
+
+    title: {
+      fontSize: 28,
+      fontWeight: "bold",
+    },
+
+    subtitle: {
+      color: palette.muted,
+      marginTop: 5,
+    },
+
+    // ==========================================
+    // MAIN DASHBOARD
+    // ==========================================
+
+    dashboard: {
+      paddingHorizontal: 20,
+      paddingTop: 16,
+      gap: 14,
+    },
+
+    card: {
+      backgroundColor: palette.surface,
+      borderRadius: 20,
+      padding: 16,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: palette.border,
+      gap: 12,
+    },
+
+    rowBetween: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 8,
+    },
+
+    flex: {
+      flex: 1,
+    },
+
+    sectionTitle: {
+      fontSize: 17,
+      fontWeight: "700",
+      color: palette.text,
+    },
+
+    smallText: {
+      fontSize: 12,
+      color: palette.muted,
+      marginTop: 3,
+    },
+
+    // ==========================================
+    // PRIMARY BUTTONS
+    // ==========================================
+
+    primaryButton: {
+      minHeight: 52,
+      borderRadius: 14,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      padding: 12,
+    },
+
+    primaryText: {
+      fontSize: 15,
+      fontWeight: "700",
+      color: palette.onPrimary,
+    },
+
+    dimmed: {
+      opacity: 0.55,
+    },
+
+    iconButton: {
+      minWidth: 44,
+      minHeight: 44,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+
+    // ==========================================
+    // FORM INPUTS
+    // ==========================================
+
+    field: {
+      gap: 6,
+    },
+
+    fieldLabel: {
+      fontSize: 13,
+      fontWeight: "600",
+      color: palette.text,
+    },
+
+    input: {
+      minHeight: 46,
+      backgroundColor: palette.surfaceAlt,
+      borderWidth: 1,
+      borderColor: palette.border,
+      borderRadius: 11,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      color: palette.text,
+      fontSize: 15,
+    },
+
+    helperText: {
+      fontSize: 11,
+      color: palette.muted,
+      lineHeight: 16,
+    },
+
+    // ==========================================
+    // LOCATION SEARCH
+    // ==========================================
+
+    locationInputRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
+
+    locationInput: {
+      flex: 1,
+      minWidth: 0,
+    },
+
+    searchButton: {
+      width: 46,
+      height: 46,
+      borderRadius: 11,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+
+    locationAction: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 7,
+      minHeight: 32,
+    },
+
+    resultsBox: {
+      backgroundColor: palette.surface,
+      borderWidth: 1,
+      borderColor: palette.border,
+      borderRadius: 12,
+      paddingHorizontal: 10,
+    },
+
+    resultsTitle: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: palette.muted,
+      paddingTop: 10,
+      paddingBottom: 5,
+    },
+
+    resultRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 9,
+      paddingVertical: 12,
+    },
+
+    resultDivider: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderColor: palette.border,
+    },
+
+    resultName: {
+      fontSize: 13,
+      fontWeight: "600",
+      color: palette.text,
+    },
+
+    selectedLocation: {
+      padding: 11,
+      borderRadius: 11,
+      gap: 4,
+    },
+
+    clearLocation: {
+      minHeight: 36,
+      justifyContent: "center",
+      alignSelf: "flex-start",
+    },
+
+    locationStatus: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+    },
+
+    // ==========================================
+    // BOARDING STOP AND ROUTE SELECTION
+    // ==========================================
+
+    boardingSection: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderColor: palette.border,
+      paddingTop: 12,
+      gap: 9,
+    },
+
+    routeOptions: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 6,
+    },
+
+    routeOption: {
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: 12,
+      borderWidth: 1,
+      borderColor: palette.border,
+      borderRadius: 10,
+    },
+
+    // ==========================================
+    // WEEKDAY BUTTONS AND FILTER
+    // ==========================================
+
+    // Keep all seven days in the same row.
+    daysRow: {
+      flexDirection: "row",
+      flexWrap: "nowrap",
+      gap: 4,
+    },
+
+    dayButton: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: 44,
+      borderWidth: 1,
+      borderColor: palette.border,
+      borderRadius: 10,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: 0,
+    },
+
+    dayText: {
+      fontSize: 12,
+      fontWeight: "600",
+      color: palette.muted,
+    },
+
+    selectedText: {
+      color: palette.onPrimary,
+    },
+
+    allButton: {
+      minHeight: 44,
+      justifyContent: "center",
+      borderWidth: 1,
+      borderRadius: 10,
+      paddingHorizontal: 10,
+    },
+
+    refreshButton: {
+      width: 44,
+      height: 44,
+      alignItems: "center",
+      justifyContent: "center",
+      borderRadius: 22,
+    },
+
+    // ==========================================
+    // SAVED COMMUTE CARDS
+    // ==========================================
+
+    commuteHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      flexWrap: "wrap",
+      gap: 10,
+    },
+
+    commuteIcon: {
+      width: 44,
+      height: 44,
+      borderRadius: 12,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+
+    commuteName: {
+      fontSize: 17,
+      fontWeight: "700",
+      color: palette.text,
+    },
+
+    commuteTime: {
+      fontSize: 25,
+      fontWeight: "700",
+      fontVariant: ["tabular-nums"],
+    },
+
+    routeRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 7,
+    },
+
+    routeText: {
+      flex: 1,
+      color: palette.text,
+      fontSize: 14,
+    },
+
+    // ==========================================
+    // RECURRING WEEKDAY INDICATORS
+    // ==========================================
+
+    repeatBox: {
+      backgroundColor: palette.surfaceAlt,
+      borderRadius: 11,
+      padding: 10,
+      gap: 6,
+    },
+
+    repeatRow: {
+      flexDirection: "row",
+      flexWrap: "nowrap",
+      gap: 4,
+    },
+
+    repeatChip: {
+      flex: 1,
+      minWidth: 0,
+      alignItems: "center",
+      borderRadius: 7,
+      paddingVertical: 6,
+      backgroundColor: palette.chip,
+    },
+
+    repeatText: {
+      fontSize: 11,
+      color: palette.muted,
+    },
+
+    // ==========================================
+    // EDIT AND DELETE BUTTONS
+    // ==========================================
+
+    actionsRow: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 9,
+    },
+
+    actionButton: {
+      flexGrow: 1,
+      flexBasis: 100,
+      minHeight: 44,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      paddingHorizontal: 8,
+      borderRadius: 10,
+    },
+
+    deleteButton: {
+      borderWidth: 1,
+      borderColor: palette.dangerBorder,
+      backgroundColor: palette.surface,
+    },
+
+    linkText: {
+      fontSize: 13,
+      fontWeight: "700",
+    },
+
+    deleteText: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: palette.danger,
+    },
+
+    // ==========================================
+    // LOADING, EMPTY, AND ERROR STATES
+    // ==========================================
+
+    emptyCard: {
+      backgroundColor: palette.surface,
+      borderRadius: 20,
+      padding: 22,
+      alignItems: "center",
+      gap: 8,
+    },
+
+    emptyTitle: {
+      fontSize: 17,
+      fontWeight: "700",
+      color: palette.text,
+      textAlign: "center",
+    },
+
+    emptyText: {
+      fontSize: 13,
+      color: palette.muted,
+      textAlign: "center",
+    },
+
+    textAction: {
+      minHeight: 44,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: 8,
+    },
+
+    errorText: {
+      color: palette.danger,
+      fontSize: 13,
+      textAlign: "center",
+    },
+  });
+}

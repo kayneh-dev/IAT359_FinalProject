@@ -4,8 +4,10 @@ export const defaultPreferences = {
   tempUnit: "C",
   windUnit: "km/h",
   timeFormat: "24h",
-  // "Auto" = closest city to your location
+  // "Auto" = use the device location
   city: "Auto",
+  // Manual app power saving; device Low Power Mode is detected separately.
+  powerSaving: false,
 };
 
 // Validate preferences restored from AsyncStorage without changing their keys.
@@ -14,6 +16,7 @@ export function normalizePreferences(saved) {
     tempUnit: saved?.tempUnit === "F" ? "F" : "C",
     windUnit: saved?.windUnit === "mph" ? "mph" : "km/h",
     timeFormat: saved?.timeFormat === "12h" ? "12h" : "24h",
+    powerSaving: saved?.powerSaving === true,
     city: cities.some((city) => city.name === saved?.city)
       ? saved.city
       : "Auto",

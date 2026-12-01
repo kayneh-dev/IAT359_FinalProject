@@ -17,7 +17,7 @@ import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { collection, getDocs } from "firebase/firestore";
 
 import { db, firebase_auth } from "../firebaseConfig";
-import { themes } from "../theme";
+import { useThemedStyles } from "../theme";
 import * as Location from "expo-location";
 import { cities, findClosestCity } from "../cities";
 import {
@@ -40,25 +40,6 @@ import {
 
 // Keep the existing Settings themes.
 // The default palette uses the official SFU colours.
-const homePalettes = {
-  [themes.red]: {
-    primary: "#CC0633",
-    dark: "#A6192E",
-    tint: "#FCEEF1",
-  },
-
-  [themes.blue]: {
-    primary: "#245C7C",
-    dark: "#17435E",
-    tint: "#EAF3F8",
-  },
-
-  [themes.green]: {
-    primary: "#24613C",
-    dark: "#19472C",
-    tint: "#EDF5EF",
-  },
-};
 
 // ==========================================
 // REUSABLE UI COMPONENTS
@@ -66,6 +47,7 @@ const homePalettes = {
 
 // Compact inline weather measurement, without a separate metric box.
 function WeatherMetric({ label, value, icon, accent }) {
+  const { palette, styles } = useThemedStyles(createStyles);
   return (
     <View style={styles.metric}>
       <Ionicons name={icon} size={16} color={accent} />
@@ -80,13 +62,13 @@ function WeatherMetric({ label, value, icon, accent }) {
 // WEATHER API
 // ==========================================
 
-// Current city weather uses the teammate's city reference coordinates.
+// Manual cities use reference coordinates; Auto uses the device coordinates.
 const WEATHER_URL =
   "https://api.open-meteo.com/v1/forecast" +
   "?current=temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m" +
   "&timezone=America%2FVancouver";
 
-// Manual city selection does not request GPS. Auto uses the nearest city.
+// Manual city selection does not request GPS. Auto uses GPS and reverse geocoding.
 // Vancouver is a clearly identified fallback, not a detected location.
 async function resolveWeatherCity(preferredCity) {
   const fallback = cities.find((city) => city.name === "Vancouver");
@@ -389,6 +371,7 @@ function LiveDeparturesCard({
   tint,
   timeFormat,
 }) {
+  const { palette, styles } = useThemedStyles(createStyles);
   // Resolve the current GTFS stop ID from the saved public stop number.
   const stopNumber = String(commute.boardingStopNumber ?? "");
   const stop = getTranslinkStop(stopNumber);
@@ -512,7 +495,7 @@ function LiveDeparturesCard({
           if (active) {
             timer = setTimeout(
               refreshDepartures,
-              batteryLevel.current <= 0.2 ? 60000 : 30000,
+              palette.powerSaving || batteryLevel.current <= 0.2 ? 60000 : 30000,
             );
           }
         }
@@ -527,7 +510,7 @@ function LiveDeparturesCard({
         clearTimeout(requestTimeout);
         clearTimeout(timer);
       };
-    }, [stopId, preferredRoute, invalidRoute, requestKey, appState]),
+    }, [stopId, preferredRoute, invalidRoute, requestKey, appState, palette.powerSaving]),
   );
 
   // Ignore predictions belonging to a previously selected stop or route.
@@ -712,6 +695,7 @@ function WeatherCard({
   tint,
   refresh,
 }) {
+  const { palette, styles } = useThemedStyles(createStyles);
   const [weatherIconOffset] = useState(() => new Animated.Value(0));
   const hasShownWeatherIcon = useRef(false);
   const showWeather = Boolean(weather && !weatherLoading && !weatherError);
@@ -725,7 +709,7 @@ function WeatherCard({
     useCallback(() => {
       // Only animate the first time
       // weather information appears.
-      if (!showWeather || hasShownWeatherIcon.current) {
+      if (palette.powerSaving || !showWeather || hasShownWeatherIcon.current) {
         return;
       }
 
@@ -770,7 +754,7 @@ function WeatherCard({
 
         weatherIconOffset.setValue(0);
       };
-    }, [showWeather, weatherIconOffset]),
+    }, [showWeather, weatherIconOffset, palette.powerSaving]),
   );
 
   return (
@@ -991,6 +975,7 @@ export default function HomeScreen({
   color,
   preferences = defaultPreferences,
 }) {
+  const { palette, styles } = useThemedStyles(createStyles);
   const insets = useSafeAreaInsets();
   const user = firebase_auth.currentUser;
 
@@ -1127,9 +1112,7 @@ export default function HomeScreen({
   // ACTIVE COLOUR THEME
   // ==========================================
 
-  const palette = homePalettes[color] ?? homePalettes[themes.red];
-
-  const { primary: accent, dark, tint } = palette;
+  const { accent, dark, tint } = palette;
 
   // Exclude the first commute because
   // it already has its own card.
@@ -1152,6 +1135,11 @@ export default function HomeScreen({
           <Text style={[styles.title, { color: accent }]}>
             {greeting}, {firstName}!
           </Text>
+          {palette.powerSaving && (
+            <Text style={[styles.smallText, { color: palette.dark }]}>
+              Power saving mode
+            </Text>
+          )}
         </View>
 
         <Pressable
@@ -1177,10 +1165,10 @@ export default function HomeScreen({
             NEXT PLANNED COMMUTE
         ===================================== */}
 
-        <View style={[styles.heroCard, { backgroundColor: accent }]}>
+        <View style={[styles.heroCard, { backgroundColor: palette.hero }]}>
           <View style={styles.heroHeader}>
             <View style={styles.heroLabelRow}>
-              <Ionicons name="calendar-outline" size={19} color="white" />
+              <Ionicons name="calendar-outline" size={19} color={palette.heroLabel} />
 
               <Text accessibilityRole="header" style={styles.heroLabel}>
                 Next planned commute
@@ -1188,7 +1176,7 @@ export default function HomeScreen({
             </View>
 
             {!loading && !error && next && (
-              <View style={[styles.dayChip, { backgroundColor: dark }]}>
+              <View style={[styles.dayChip, { backgroundColor: palette.heroChip }]}>
                 <Text style={styles.dayChipText}>
                   {dateLabel(next.nextDeparture, now)}
                 </Text>
@@ -1199,7 +1187,7 @@ export default function HomeScreen({
           {loading ? (
             /* Loading commute information */
 
-            <ActivityIndicator color="white" style={styles.heroLoading} />
+            <ActivityIndicator color={palette.heroText} style={styles.heroLoading} />
           ) : error ? (
             /* Commute loading error */
 
@@ -1215,7 +1203,7 @@ export default function HomeScreen({
               >
                 <Text style={styles.heroLinkText}>Try again</Text>
 
-                <Ionicons name="refresh-outline" size={17} color="white" />
+                <Ionicons name="refresh-outline" size={17} color={palette.heroText} />
               </Pressable>
             </View>
           ) : next ? (
@@ -1252,7 +1240,7 @@ export default function HomeScreen({
                 <Ionicons
                   name="arrow-forward-outline"
                   size={19}
-                  color="white"
+                  color={palette.heroText}
                 />
               </Pressable>
             </View>
@@ -1309,7 +1297,7 @@ export default function HomeScreen({
 
             <Text style={styles.quickTitle}>Nearby stops</Text>
 
-            <Ionicons name="chevron-forward" size={15} color="#54585A" />
+            <Ionicons name="chevron-forward" size={15} color={palette.muted} />
           </Pressable>
 
           <Pressable
@@ -1327,7 +1315,7 @@ export default function HomeScreen({
 
             <Text style={styles.quickTitle}>My schedule</Text>
 
-            <Ionicons name="chevron-forward" size={15} color="#54585A" />
+            <Ionicons name="chevron-forward" size={15} color={palette.muted} />
           </Pressable>
         </View> */}
 
@@ -1423,877 +1411,533 @@ export default function HomeScreen({
 // STYLES
 // ==========================================
 
-// const styles = StyleSheet.create({
-//   screen: {
-//     flex: 1,
-//     backgroundColor: "#F2F2F2",
-//   },
-
-//   // ==========================================
-//   // COMPACT HEADER
-//   // ==========================================
-
-//   header: {
-//     flexDirection: "row",
-//     alignItems: "center",
-//     gap: 10,
-//     paddingHorizontal: 16,
-//     paddingBottom: 8,
-//     backgroundColor: "white",
-//   },
-
-//   greeting: { flex: 1, minWidth: 0 },
-//   title: { fontSize: 22, fontWeight: "bold" },
-//   refreshButton: {
-//     width: 44,
-//     height: 44,
-//     borderRadius: 22,
-//     alignItems: "center",
-//     justifyContent: "center",
-//   },
-//   pressed: { opacity: 0.68 },
-
-//   // ==========================================
-//   // MAIN DASHBOARD
-//   // ==========================================
-
-//   dashboard: {
-//     paddingHorizontal: 14,
-//     paddingTop: 8,
-//     paddingBottom: 28,
-//     gap: 9,
-//   },
-
-//   // ==========================================
-//   // NEXT COMMUTE CARD
-//   // ==========================================
-
-//   heroCard: { borderRadius: 16, padding: 12 },
-//   heroHeader: {
-//     flexDirection: "row",
-//     alignItems: "center",
-//     justifyContent: "space-between",
-//     flexWrap: "wrap",
-//     gap: 6,
-//   },
-//   heroLabelRow: {
-//     flexDirection: "row",
-//     alignItems: "center",
-//     flexShrink: 1,
-//     gap: 6,
-//   },
-//   heroLabel: { color: "white", fontSize: 13, fontWeight: "700", flexShrink: 1 },
-//   dayChip: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
-//   dayChipText: { color: "white", fontSize: 12, fontWeight: "600" },
-//   heroSummary: {
-//     flexDirection: "row",
-//     flexWrap: "wrap",
-//     alignItems: "center",
-//     gap: 10,
-//     marginTop: 7,
-//   },
-//   heroTime: {
-//     color: "white",
-//     fontSize: 30,
-//     fontWeight: "700",
-//     letterSpacing: -0.7,
-//     fontVariant: ["tabular-nums"],
-//     flexShrink: 1,
-//     maxWidth: "100%",
-//   },
-//   heroDetails: {
-//     flexGrow: 1,
-//     flexShrink: 1,
-//     flexBasis: 140,
-//     minWidth: 0,
-//     gap: 2,
-//   },
-//   heroName: { color: "white", fontSize: 16, fontWeight: "700" },
-//   heroRouteText: { color: "white", fontSize: 12, flexShrink: 1 },
-//   heroBody: { marginTop: 7, gap: 4 },
-//   heroLoading: { paddingVertical: 15 },
-//   heroMessage: { color: "white", fontSize: 17, fontWeight: "700" },
-//   heroLink: {
-//     minHeight: 44,
-//     flexDirection: "row",
-//     alignItems: "center",
-//     gap: 8,
-//     alignSelf: "flex-start",
-//   },
-//   heroLinkText: {
-//     color: "white",
-//     fontWeight: "700",
-//     fontSize: 14,
-//     textDecorationLine: "underline",
-//   },
-
-//   // ==========================================
-//   // GENERAL CARD AND SECTION STYLES
-//   // ==========================================
-
-//   card: {
-//     backgroundColor: "white",
-//     borderRadius: 16,
-//     padding: 12,
-//     borderWidth: StyleSheet.hairlineWidth,
-//     borderColor: "#E0E0E0",
-//   },
-//   sectionHeader: {
-//     flexDirection: "row",
-//     alignItems: "center",
-//     justifyContent: "space-between",
-//     gap: 8,
-//   },
-//   sectionHeading: { flex: 1, minWidth: 0 },
-//   sectionTitle: {
-//     fontSize: 16,
-//     fontWeight: "700",
-//     color: "#000000",
-//     flexShrink: 1,
-//   },
-//   smallText: { fontSize: 12, color: "#54585A", marginTop: 2 },
-
-//   // ==========================================
-//   // LIVE TRANSIT CARD
-//   // ==========================================
-
-//   stopHeader: {
-//     flexDirection: "row",
-//     alignItems: "center",
-//     gap: 8,
-//     marginTop: 2,
-//   },
-//   stopName: { fontSize: 14, fontWeight: "700" },
-//   transitList: { marginTop: 2 },
-//   transitRow: {
-//     flexDirection: "row",
-//     alignItems: "center",
-//     gap: 8,
-//     paddingVertical: 5,
-//   },
-//   transitRoute: {
-//     minWidth: 40,
-//     minHeight: 28,
-//     maxWidth: "38%",
-//     paddingHorizontal: 6,
-//     paddingVertical: 3,
-//     borderRadius: 7,
-//     alignItems: "center",
-//     justifyContent: "center",
-//   },
-//   transitRouteText: { fontSize: 14, fontWeight: "700", textAlign: "center" },
-//   transitDestination: { fontSize: 14, fontWeight: "600", color: "#000000" },
-//   transitTime: {
-//     fontSize: 16,
-//     fontWeight: "700",
-//     fontVariant: ["tabular-nums"],
-//   },
-//   transitFooter: {
-//     flexDirection: "row",
-//     flexWrap: "wrap",
-//     alignItems: "center",
-//     justifyContent: "space-between",
-//     gap: 4,
-//     marginTop: 2,
-//   },
-//   updateTime: { color: "#54585A", fontSize: 12, flexShrink: 1 },
-//   compactAction: {
-//     minHeight: 44,
-//     minWidth: 44,
-//     maxWidth: "100%",
-//     flexDirection: "row",
-//     alignItems: "center",
-//     justifyContent: "center",
-//     gap: 3,
-//     paddingHorizontal: 4,
-//   },
-
-//   // ==========================================
-//   // CURRENT WEATHER CARD
-//   // ==========================================
-
-//   weatherHeader: {
-//     flexDirection: "row",
-//     flexWrap: "wrap",
-//     alignItems: "center",
-//     justifyContent: "space-between",
-//     gap: 5,
-//   },
-//   weatherCity: {
-//     flexDirection: "row",
-//     alignItems: "center",
-//     gap: 3,
-//     maxWidth: "100%",
-//   },
-//   cityName: { fontSize: 12, fontWeight: "600", flexShrink: 1 },
-//   // Wrap instead of clipping on narrow screens or with larger text settings.
-//   weatherSummary: {
-//     flexDirection: "row",
-//     flexWrap: "wrap",
-//     alignItems: "center",
-//     gap: 8,
-//     marginVertical: 7,
-//   },
-//   weatherMain: {
-//     flexDirection: "row",
-//     alignItems: "center",
-//     gap: 7,
-//     flexGrow: 1,
-//     flexShrink: 1,
-//     flexBasis: 140,
-//     minWidth: 0,
-//   },
-//   weatherDetails: { flex: 1, minWidth: 0 },
-//   temperature: {
-//     fontSize: 30,
-//     fontWeight: "700",
-//     color: "#000000",
-//     letterSpacing: -0.7,
-//   },
-//   condition: { fontSize: 12, fontWeight: "600", color: "#54585A" },
-//   weatherLoading: { paddingVertical: 12 },
-//   metricsColumn: {
-//     flexGrow: 1,
-//     flexShrink: 1,
-//     flexBasis: 118,
-//     minWidth: 0,
-//     gap: 5,
-//   },
-//   metric: { flexDirection: "row", alignItems: "center", gap: 5 },
-//   metricText: { color: "#54585A", fontSize: 12, flexShrink: 1 },
-//   metricValue: { fontWeight: "700", color: "#000000" },
-//   weatherTip: {
-//     marginTop: 2,
-//     borderRadius: 8,
-//     padding: 7,
-//     flexDirection: "row",
-//     alignItems: "center",
-//     gap: 6,
-//   },
-//   tipText: { flex: 1, color: "#252525", fontSize: 12 },
-//   source: { color: "#54585A", fontSize: 11, marginTop: 5 },
-
-//   // ==========================================
-//   // ACTION LINKS
-//   // ==========================================
-
-//   viewAll: {
-//     flexDirection: "row",
-//     alignItems: "center",
-//     gap: 3,
-//     minHeight: 44,
-//     paddingVertical: 5,
-//   },
-//   linkText: { fontSize: 13, fontWeight: "700", flexShrink: 1 },
-//   retryButton: {
-//     minHeight: 44,
-//     alignSelf: "flex-start",
-//     justifyContent: "center",
-//   },
-
-//   // ==========================================
-//   // UPCOMING COMMUTES LIST
-//   // ==========================================
-
-//   listCard: {
-//     backgroundColor: "white",
-//     borderRadius: 16,
-//     paddingHorizontal: 13,
-//     borderWidth: StyleSheet.hairlineWidth,
-//     borderColor: "#E0E0E0",
-//   },
-
-//   listLoading: {
-//     paddingVertical: 20,
-//   },
-
-//   commuteRow: {
-//     flexDirection: "row",
-//     alignItems: "center",
-//     gap: 9,
-//     paddingVertical: 13,
-//   },
-
-//   commuteDivider: {
-//     borderTopWidth: StyleSheet.hairlineWidth,
-//     borderColor: "#D8D8D8",
-//   },
-
-//   commuteIcon: {
-//     width: 38,
-//     height: 38,
-//     borderRadius: 11,
-//     alignItems: "center",
-//     justifyContent: "center",
-//   },
-
-//   commuteDetails: {
-//     flex: 1,
-//   },
-
-//   commuteName: {
-//     fontSize: 15,
-//     fontWeight: "700",
-//     color: "#000000",
-//   },
-
-//   routeText: {
-//     fontSize: 13,
-//     color: "#54585A",
-//     marginTop: 3,
-//   },
-
-//   commuteTime: {
-//     fontSize: 16,
-//     fontWeight: "700",
-//     fontVariant: ["tabular-nums"],
-//   },
-
-//   // ==========================================
-//   // QUICK NAVIGATION SHORTCUTS
-//   // ==========================================
-
-//   quickActions: {
-//     flexDirection: "row",
-//     flexWrap: "wrap",
-//     gap: 10,
-//   },
-
-//   quickAction: {
-//     flexGrow: 1,
-//     flexShrink: 1,
-//     flexBasis: 140,
-//     backgroundColor: "white",
-//     borderRadius: 16,
-//     padding: 12,
-//     minHeight: 60,
-//     flexDirection: "row",
-//     alignItems: "center",
-//     gap: 8,
-//     borderWidth: StyleSheet.hairlineWidth,
-//     borderColor: "#E0E0E0",
-//   },
-
-//   quickIcon: {
-//     width: 34,
-//     height: 34,
-//     borderRadius: 10,
-//     alignItems: "center",
-//     justifyContent: "center",
-//   },
-
-//   quickTitle: {
-//     flex: 1,
-//     fontSize: 13,
-//     fontWeight: "700",
-//     color: "#000000",
-//   },
-
-//   // ==========================================
-//   // EMPTY AND ERROR STATES
-//   // ==========================================
-
-//   emptyText: {
-//     color: "#54585A",
-//     fontSize: 13,
-//     paddingVertical: 10,
-//   },
-
-//   errorText: {
-//     color: "#A6192E",
-//     fontSize: 13,
-//   },
-// });
-
-// Bigger UI here
-const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: "#F2F2F2",
-  },
-
-  // ==========================================
-  // HEADER
-  // ==========================================
-
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    backgroundColor: "white",
-  },
-
-  greeting: {
-    flex: 1,
-    minWidth: 0,
-  },
-
-  title: {
-    fontSize: 25,
-    fontWeight: "bold",
-  },
-
-  refreshButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  pressed: {
-    opacity: 0.68,
-  },
-
-  // ==========================================
-  // MAIN DASHBOARD
-  // ==========================================
-
-  dashboard: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 28,
-    gap: 12,
-  },
-
-  // ==========================================
-  // NEXT COMMUTE CARD
-  // ==========================================
-
-  heroCard: {
-    borderRadius: 18,
-    padding: 16,
-  },
-
-  heroHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    flexWrap: "wrap",
-    gap: 6,
-  },
-
-  heroLabelRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    flexShrink: 1,
-    gap: 6,
-  },
-
-  heroLabel: {
-    color: "white",
-    fontSize: 14,
-    fontWeight: "700",
-    flexShrink: 1,
-  },
-
-  dayChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-
-  dayChipText: {
-    color: "white",
-    fontSize: 12,
-    fontWeight: "600",
-  },
-
-  heroSummary: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: 10,
-    marginTop: 7,
-  },
-
-  heroTime: {
-    color: "white",
-    fontSize: 34,
-    fontWeight: "700",
-    letterSpacing: -0.7,
-    fontVariant: ["tabular-nums"],
-    flexShrink: 1,
-    maxWidth: "100%",
-  },
-
-  heroDetails: {
-    flexGrow: 1,
-    flexShrink: 1,
-    flexBasis: 140,
-    minWidth: 0,
-    gap: 2,
-  },
-
-  heroName: {
-    color: "white",
-    fontSize: 18,
-    fontWeight: "700",
-  },
-
-  heroRouteText: {
-    color: "white",
-    fontSize: 13,
-    flexShrink: 1,
-  },
-
-  heroBody: {
-    marginTop: 7,
-    gap: 4,
-  },
-
-  heroLoading: {
-    paddingVertical: 15,
-  },
-
-  heroMessage: {
-    color: "white",
-    fontSize: 17,
-    fontWeight: "700",
-  },
-
-  heroLink: {
-    minHeight: 44,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    alignSelf: "flex-start",
-  },
-
-  heroLinkText: {
-    color: "white",
-    fontWeight: "700",
-    fontSize: 14,
-    textDecorationLine: "underline",
-  },
-
-  // ==========================================
-  // GENERAL CARD AND SECTION STYLES
-  // ==========================================
-
-  card: {
-    backgroundColor: "white",
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "#E0E0E0",
-  },
-
-  sectionHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-  },
-
-  sectionHeading: {
-    flex: 1,
-    minWidth: 0,
-  },
-
-  sectionTitle: {
-    fontSize: 17,
-    fontWeight: "700",
-    color: "#000000",
-    flexShrink: 1,
-  },
-
-  smallText: {
-    fontSize: 12,
-    color: "#54585A",
-    marginTop: 2,
-  },
-
-  // ==========================================
-  // LIVE TRANSIT CARD
-  // ==========================================
-
-  stopHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginTop: 2,
-  },
-
-  stopName: {
-    fontSize: 15,
-    fontWeight: "700",
-  },
-
-  transitList: {
-    marginTop: 2,
-  },
-
-  transitRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingVertical: 8,
-  },
-
-  transitRoute: {
-    minWidth: 44,
-    minHeight: 32,
-    maxWidth: "38%",
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 7,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  transitRouteText: {
-    fontSize: 14,
-    fontWeight: "700",
-    textAlign: "center",
-  },
-
-  transitDestination: {
-    fontSize: 15,
-    fontWeight: "600",
-    color: "#000000",
-  },
-
-  transitTime: {
-    fontSize: 18,
-    fontWeight: "700",
-    fontVariant: ["tabular-nums"],
-  },
-
-  transitFooter: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 4,
-    marginTop: 2,
-  },
-
-  updateTime: {
-    color: "#54585A",
-    fontSize: 12,
-    flexShrink: 1,
-  },
-
-  compactAction: {
-    minHeight: 44,
-    minWidth: 44,
-    maxWidth: "100%",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 3,
-    paddingHorizontal: 4,
-  },
-
-  // ==========================================
-  // CURRENT WEATHER CARD
-  // ==========================================
-
-  weatherHeader: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 5,
-  },
-
-  weatherCity: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    maxWidth: "100%",
-  },
-
-  cityName: {
-    fontSize: 13,
-    fontWeight: "600",
-    flexShrink: 1,
-  },
-
-  // Wrap instead of clipping on smaller screens.
-  weatherSummary: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: 10,
-    marginVertical: 10,
-  },
-
-  weatherMain: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-    flexGrow: 1,
-    flexShrink: 1,
-    flexBasis: 140,
-    minWidth: 0,
-  },
-
-  weatherDetails: {
-    flex: 1,
-    minWidth: 0,
-  },
-
-  temperature: {
-    fontSize: 34,
-    fontWeight: "700",
-    color: "#000000",
-    letterSpacing: -0.7,
-  },
-
-  condition: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#54585A",
-  },
-
-  weatherLoading: {
-    paddingVertical: 12,
-  },
-
-  metricsColumn: {
-    flexGrow: 1,
-    flexShrink: 1,
-    flexBasis: 118,
-    minWidth: 0,
-    gap: 5,
-  },
-
-  metric: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-  },
-
-  metricText: {
-    color: "#54585A",
-    fontSize: 13,
-    flexShrink: 1,
-  },
-
-  metricValue: {
-    fontWeight: "700",
-    color: "#000000",
-  },
-
-  weatherTip: {
-    marginTop: 4,
-    borderRadius: 10,
-    padding: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-
-  tipText: {
-    flex: 1,
-    color: "#252525",
-    fontSize: 13,
-  },
-
-  source: {
-    color: "#54585A",
-    fontSize: 11,
-    marginTop: 5,
-  },
-
-  // ==========================================
-  // ACTION LINKS
-  // ==========================================
-
-  viewAll: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    minHeight: 44,
-    paddingVertical: 5,
-  },
-
-  linkText: {
-    fontSize: 13,
-    fontWeight: "700",
-    flexShrink: 1,
-  },
-
-  retryButton: {
-    minHeight: 44,
-    alignSelf: "flex-start",
-    justifyContent: "center",
-  },
-
-  // ==========================================
-  // UPCOMING COMMUTES LIST
-  // ==========================================
-
-  listCard: {
-    backgroundColor: "white",
-    borderRadius: 16,
-    paddingHorizontal: 13,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "#E0E0E0",
-  },
-
-  listLoading: {
-    paddingVertical: 20,
-  },
-
-  commuteRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 9,
-    paddingVertical: 13,
-  },
-
-  commuteDivider: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: "#D8D8D8",
-  },
-
-  commuteIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 11,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  commuteDetails: {
-    flex: 1,
-  },
-
-  commuteName: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: "#000000",
-  },
-
-  routeText: {
-    fontSize: 13,
-    color: "#54585A",
-    marginTop: 3,
-  },
-
-  commuteTime: {
-    fontSize: 16,
-    fontWeight: "700",
-    fontVariant: ["tabular-nums"],
-  },
-
-  // ==========================================
-  // EMPTY AND ERROR STATES
-  // ==========================================
-
-  emptyText: {
-    color: "#54585A",
-    fontSize: 13,
-    paddingVertical: 10,
-  },
-
-  errorText: {
-    color: "#A6192E",
-    fontSize: 13,
-  },
-});
+function createStyles(palette) {
+  return StyleSheet.create({
+    screen: {
+      flex: 1,
+      backgroundColor: palette.background,
+    },
+
+    // ==========================================
+    // HEADER
+    // ==========================================
+
+    header: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      paddingHorizontal: 16,
+      paddingBottom: 12,
+      backgroundColor: palette.surface,
+    },
+
+    greeting: {
+      flex: 1,
+      minWidth: 0,
+    },
+
+    title: {
+      fontSize: 25,
+      fontWeight: "bold",
+    },
+
+    refreshButton: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+
+    pressed: {
+      opacity: 0.68,
+    },
+
+    // ==========================================
+    // MAIN DASHBOARD
+    // ==========================================
+
+    dashboard: {
+      paddingHorizontal: 16,
+      paddingTop: 12,
+      paddingBottom: 28,
+      gap: 12,
+    },
+
+    // ==========================================
+    // NEXT COMMUTE CARD
+    // ==========================================
+
+    heroCard: {
+      borderRadius: 18,
+      padding: 16,
+    },
+
+    heroHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      flexWrap: "wrap",
+      gap: 6,
+    },
+
+    heroLabelRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      flexShrink: 1,
+      gap: 6,
+    },
+
+    heroLabel: {
+      color: palette.heroLabel,
+      fontSize: 14,
+      fontWeight: "700",
+      flexShrink: 1,
+    },
+
+    dayChip: {
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 8,
+    },
+
+    dayChipText: {
+      color: palette.heroText,
+      fontSize: 12,
+      fontWeight: "600",
+    },
+
+    heroSummary: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "center",
+      gap: 10,
+      marginTop: 7,
+    },
+
+    heroTime: {
+      color: palette.heroText,
+      fontSize: 34,
+      fontWeight: "700",
+      letterSpacing: -0.7,
+      fontVariant: ["tabular-nums"],
+      flexShrink: 1,
+      maxWidth: "100%",
+    },
+
+    heroDetails: {
+      flexGrow: 1,
+      flexShrink: 1,
+      flexBasis: 140,
+      minWidth: 0,
+      gap: 2,
+    },
+
+    heroName: {
+      color: palette.heroText,
+      fontSize: 18,
+      fontWeight: "700",
+    },
+
+    heroRouteText: {
+      color: palette.heroSecondary,
+      fontSize: 13,
+      flexShrink: 1,
+    },
+
+    heroBody: {
+      marginTop: 7,
+      gap: 4,
+    },
+
+    heroLoading: {
+      paddingVertical: 15,
+    },
+
+    heroMessage: {
+      color: palette.heroText,
+      fontSize: 17,
+      fontWeight: "700",
+    },
+
+    heroLink: {
+      minHeight: 44,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      alignSelf: "flex-start",
+    },
+
+    heroLinkText: {
+      color: palette.heroText,
+      fontWeight: "700",
+      fontSize: 14,
+      textDecorationLine: "underline",
+    },
+
+    // ==========================================
+    // GENERAL CARD AND SECTION STYLES
+    // ==========================================
+
+    card: {
+      backgroundColor: palette.surface,
+      borderRadius: 18,
+      padding: 16,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: palette.border,
+    },
+
+    sectionHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 8,
+    },
+
+    sectionHeading: {
+      flex: 1,
+      minWidth: 0,
+    },
+
+    sectionTitle: {
+      fontSize: 17,
+      fontWeight: "700",
+      color: palette.text,
+      flexShrink: 1,
+    },
+
+    smallText: {
+      fontSize: 12,
+      color: palette.muted,
+      marginTop: 2,
+    },
+
+    // ==========================================
+    // LIVE TRANSIT CARD
+    // ==========================================
+
+    stopHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      marginTop: 2,
+    },
+
+    stopName: {
+      fontSize: 15,
+      fontWeight: "700",
+    },
+
+    transitList: {
+      marginTop: 2,
+    },
+
+    transitRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      paddingVertical: 8,
+    },
+
+    transitRoute: {
+      minWidth: 44,
+      minHeight: 32,
+      maxWidth: "38%",
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 7,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+
+    transitRouteText: {
+      fontSize: 14,
+      fontWeight: "700",
+      textAlign: "center",
+    },
+
+    transitDestination: {
+      fontSize: 15,
+      fontWeight: "600",
+      color: palette.text,
+    },
+
+    transitTime: {
+      fontSize: 18,
+      fontWeight: "700",
+      fontVariant: ["tabular-nums"],
+    },
+
+    transitFooter: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 4,
+      marginTop: 2,
+    },
+
+    updateTime: {
+      color: palette.muted,
+      fontSize: 12,
+      flexShrink: 1,
+    },
+
+    compactAction: {
+      minHeight: 44,
+      minWidth: 44,
+      maxWidth: "100%",
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 3,
+      paddingHorizontal: 4,
+    },
+
+    // ==========================================
+    // CURRENT WEATHER CARD
+    // ==========================================
+
+    weatherHeader: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 5,
+    },
+
+    weatherCity: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 3,
+      maxWidth: "100%",
+    },
+
+    cityName: {
+      fontSize: 13,
+      fontWeight: "600",
+      flexShrink: 1,
+    },
+
+    // Wrap instead of clipping on smaller screens.
+    weatherSummary: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "center",
+      gap: 10,
+      marginVertical: 10,
+    },
+
+    weatherMain: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 7,
+      flexGrow: 1,
+      flexShrink: 1,
+      flexBasis: 140,
+      minWidth: 0,
+    },
+
+    weatherDetails: {
+      flex: 1,
+      minWidth: 0,
+    },
+
+    temperature: {
+      fontSize: 34,
+      fontWeight: "700",
+      color: palette.text,
+      letterSpacing: -0.7,
+    },
+
+    condition: {
+      fontSize: 13,
+      fontWeight: "600",
+      color: palette.muted,
+    },
+
+    weatherLoading: {
+      paddingVertical: 12,
+    },
+
+    metricsColumn: {
+      flexGrow: 1,
+      flexShrink: 1,
+      flexBasis: 118,
+      minWidth: 0,
+      gap: 5,
+    },
+
+    metric: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+    },
+
+    metricText: {
+      color: palette.muted,
+      fontSize: 13,
+      flexShrink: 1,
+    },
+
+    metricValue: {
+      fontWeight: "700",
+      color: palette.text,
+    },
+
+    weatherTip: {
+      marginTop: 4,
+      borderRadius: 10,
+      padding: 10,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
+
+    tipText: {
+      flex: 1,
+      color: palette.text,
+      fontSize: 13,
+    },
+
+    source: {
+      color: palette.muted,
+      fontSize: 11,
+      marginTop: 5,
+    },
+
+    // ==========================================
+    // ACTION LINKS
+    // ==========================================
+
+    viewAll: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 3,
+      minHeight: 44,
+      paddingVertical: 5,
+    },
+
+    linkText: {
+      fontSize: 13,
+      fontWeight: "700",
+      flexShrink: 1,
+    },
+
+    retryButton: {
+      minHeight: 44,
+      alignSelf: "flex-start",
+      justifyContent: "center",
+    },
+
+    // ==========================================
+    // UPCOMING COMMUTES LIST
+    // ==========================================
+
+    listCard: {
+      backgroundColor: palette.surface,
+      borderRadius: 16,
+      paddingHorizontal: 13,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: palette.border,
+    },
+
+    listLoading: {
+      paddingVertical: 20,
+    },
+
+    commuteRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 9,
+      paddingVertical: 13,
+    },
+
+    commuteDivider: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderColor: palette.border,
+    },
+
+    commuteIcon: {
+      width: 38,
+      height: 38,
+      borderRadius: 11,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+
+    commuteDetails: {
+      flex: 1,
+    },
+
+    commuteName: {
+      fontSize: 15,
+      fontWeight: "700",
+      color: palette.text,
+    },
+
+    routeText: {
+      fontSize: 13,
+      color: palette.muted,
+      marginTop: 3,
+    },
+
+    commuteTime: {
+      fontSize: 16,
+      fontWeight: "700",
+      fontVariant: ["tabular-nums"],
+    },
+
+    // QUICK NAVIGATION SHORTCUTS
+    quickActions: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 10,
+    },
+
+    quickAction: {
+      flexGrow: 1,
+      flexShrink: 1,
+      flexBasis: 140,
+      backgroundColor: palette.surface,
+      borderRadius: 16,
+      padding: 12,
+      minHeight: 60,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: palette.border,
+    },
+
+    quickIcon: {
+      width: 34,
+      height: 34,
+      borderRadius: 10,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+
+    quickTitle: {
+      flex: 1,
+      fontSize: 13,
+      fontWeight: "700",
+      color: palette.text,
+    },
+
+    // ==========================================
+    // EMPTY AND ERROR STATES
+    // ==========================================
+
+    emptyText: {
+      color: palette.muted,
+      fontSize: 13,
+      paddingVertical: 10,
+    },
+
+    errorText: {
+      color: palette.danger,
+      fontSize: 13,
+    },
+  });
+}
