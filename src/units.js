@@ -56,7 +56,10 @@ export function formatWind(kmh, unit) {
 // commute times are saved like "17:30"
 export function formatTime(time, timeFormat) {
   // Firestore stores HH:mm. Map refresh labels may also include seconds.
-  if (typeof time !== "string" || !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time)) {
+  if (
+    typeof time !== "string" ||
+    !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time)
+  ) {
     return "Unavailable";
   }
   if (timeFormat !== "12h") return time;

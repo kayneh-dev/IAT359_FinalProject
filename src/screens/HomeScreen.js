@@ -495,7 +495,9 @@ function LiveDeparturesCard({
           if (active) {
             timer = setTimeout(
               refreshDepartures,
-              palette.powerSaving || batteryLevel.current <= 0.2 ? 60000 : 30000,
+              palette.powerSaving || batteryLevel.current <= 0.2
+                ? 60000
+                : 30000,
             );
           }
         }
@@ -510,7 +512,14 @@ function LiveDeparturesCard({
         clearTimeout(requestTimeout);
         clearTimeout(timer);
       };
-    }, [stopId, preferredRoute, invalidRoute, requestKey, appState, palette.powerSaving]),
+    }, [
+      stopId,
+      preferredRoute,
+      invalidRoute,
+      requestKey,
+      appState,
+      palette.powerSaving,
+    ]),
   );
 
   // Ignore predictions belonging to a previously selected stop or route.
@@ -1168,7 +1177,11 @@ export default function HomeScreen({
         <View style={[styles.heroCard, { backgroundColor: palette.hero }]}>
           <View style={styles.heroHeader}>
             <View style={styles.heroLabelRow}>
-              <Ionicons name="calendar-outline" size={19} color={palette.heroLabel} />
+              <Ionicons
+                name="calendar-outline"
+                size={19}
+                color={palette.heroLabel}
+              />
 
               <Text accessibilityRole="header" style={styles.heroLabel}>
                 Next planned commute
@@ -1176,7 +1189,9 @@ export default function HomeScreen({
             </View>
 
             {!loading && !error && next && (
-              <View style={[styles.dayChip, { backgroundColor: palette.heroChip }]}>
+              <View
+                style={[styles.dayChip, { backgroundColor: palette.heroChip }]}
+              >
                 <Text style={styles.dayChipText}>
                   {dateLabel(next.nextDeparture, now)}
                 </Text>
@@ -1187,7 +1202,10 @@ export default function HomeScreen({
           {loading ? (
             /* Loading commute information */
 
-            <ActivityIndicator color={palette.heroText} style={styles.heroLoading} />
+            <ActivityIndicator
+              color={palette.heroText}
+              style={styles.heroLoading}
+            />
           ) : error ? (
             /* Commute loading error */
 
@@ -1203,7 +1221,11 @@ export default function HomeScreen({
               >
                 <Text style={styles.heroLinkText}>Try again</Text>
 
-                <Ionicons name="refresh-outline" size={17} color={palette.heroText} />
+                <Ionicons
+                  name="refresh-outline"
+                  size={17}
+                  color={palette.heroText}
+                />
               </Pressable>
             </View>
           ) : next ? (

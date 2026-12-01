@@ -7,7 +7,9 @@ import { firebase_auth } from "../firebaseConfig";
 
 export default function EditNameScreen({ navigation, color }) {
   const { palette, styles } = useThemedStyles(createStyles);
-  const [name, setName] = useState(firebase_auth.currentUser?.displayName || "");
+  const [name, setName] = useState(
+    firebase_auth.currentUser?.displayName || "",
+  );
   const [saving, setSaving] = useState(false);
 
   async function saveName() {
@@ -17,7 +19,9 @@ export default function EditNameScreen({ navigation, color }) {
     }
     setSaving(true);
     try {
-      await updateProfile(firebase_auth.currentUser, { displayName: name.trim() });
+      await updateProfile(firebase_auth.currentUser, {
+        displayName: name.trim(),
+      });
       navigation.goBack();
     } catch (error) {
       console.log(error.message);
