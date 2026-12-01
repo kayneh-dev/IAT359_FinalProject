@@ -13,9 +13,7 @@ import { getNearbyTranslinkStops, getTranslinkStop } from "../translinkStops";
 import { useSavedStops } from "../savedStops";
 import {DEFAULT_PLACES, PLACE_CATEGORIES, placeIcon, savePlace, removePlace, useSavedPlaces,} from "../savedPlaces";
 
-// ==========================================
-// THEME COLOURS
-// ==========================================
+//theme
 
 // Match the colours used on HomeScreen.
 
@@ -1243,9 +1241,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
 
   const { accent, dark, tint } = palette;
 
-  // ==========================================
-  // STATE MANAGEMENT
-  // ==========================================
+// state management
 
   // Form state
   const [formOpen, setFormOpen] = useState(false);
@@ -1295,9 +1291,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     deletingPlace ||
     placeEditor !== null;
 
-  // ==========================================
-  // READ COMMUTES FROM FIRESTORE
-  // ==========================================
+// commutes from firestore
 
   const loadCommutes = useCallback(async () => {
     setLoading(true);

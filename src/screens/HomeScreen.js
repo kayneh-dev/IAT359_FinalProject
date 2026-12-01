@@ -115,9 +115,7 @@ function getCurrentWeatherUrl(city) {
   return WEATHER_URL + "&latitude=" + city.lat + "&longitude=" + city.lng;
 }
 
-// ==========================================
-// LOCATION VALIDATION
-// ==========================================
+// location validation
 
 // Validate the GPS coordinates used for automatic city detection.
 function validCoordinates(latitude, longitude) {
@@ -131,9 +129,7 @@ function validCoordinates(latitude, longitude) {
   );
 }
 
-// ==========================================
-// WEATHER CONDITIONS AND ICONS
-// ==========================================
+// weather conditions and icons
 
 // Convert Open-Meteo weather codes into
 // readable descriptions and corresponding icons.
@@ -207,9 +203,7 @@ function getWeatherDisplay(code) {
   };
 }
 
-// ==========================================
-// WEATHER-BASED TRAVEL ADVICE
-// ==========================================
+// weather travel advice
 
 // Generate advice using the retrieved weather conditions.
 function weatherAdvice(weather) {
@@ -319,9 +313,7 @@ function dateLabel(date, now) {
   });
 }
 
-// ==========================================
-// LIVE TRANSIT CARD
-// ==========================================
+// transit card
 
 // Live information describes buses from the current time.
 // It is not a timetable forecast for a future planned commute.
@@ -926,9 +918,7 @@ function CurrentWeatherCard({
   );
 }
 
-// ==========================================
-// HOME SCREEN
-// ==========================================
+// home screen
 
 export default function HomeScreen({
   navigation,
@@ -943,9 +933,7 @@ export default function HomeScreen({
 
   const firstName = user?.displayName?.trim().split(" ")[0] || "there";
 
-  // ==========================================
-  // STATE MANAGEMENT
-  // ==========================================
+// state management
 
   // Firestore commute state
   const [commutes, setCommutes] = useState([]);
