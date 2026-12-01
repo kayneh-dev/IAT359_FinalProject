@@ -3,6 +3,7 @@ import {
   AccessibilityInfo,
   ActivityIndicator,
   Animated,
+  AppState,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,6 +17,12 @@ import { collection, getDocs } from "firebase/firestore";
 
 import { db, firebase_auth } from "../firebaseConfig";
 import { themes } from "../theme";
+import * as Battery from "expo-battery";
+import { getTranslinkStop } from "../translinkStops";
+import {
+  fetchTranslinkFeed,
+  getUpcomingDepartures,
+} from "../translinkRealtime";
 
 // ==========================================
 // THEME COLOURS
@@ -396,6 +403,295 @@ function dateLabel(date, now) {
     month: "short",
     day: "numeric",
   });
+}
+
+// ==========================================
+// LIVE TRANSIT CARD
+// ==========================================
+
+// Live information describes buses from the current time.
+// It is not a timetable forecast for a future planned commute.
+function LiveDeparturesCard({
+  commute,
+  now,
+  refreshNumber,
+  navigation,
+  accent,
+  dark,
+  tint,
+}) {
+  // Resolve the current GTFS stop ID from the saved public stop number.
+  const stopNumber = String(commute.boardingStopNumber ?? "");
+  const stop = getTranslinkStop(stopNumber);
+  const stopId = stop?.stopId ?? null;
+  const preferredRoute = String(commute.preferredRoute ?? "");
+  const routes = (stop?.routes || "").split(",").map((route) => route.trim());
+  const invalidRoute = !!preferredRoute && !routes.includes(preferredRoute);
+
+  // Identify the request so a previous stop's predictions cannot appear here.
+  const requestKey = JSON.stringify([
+    commute.id,
+    stopId,
+    preferredRoute,
+    refreshNumber,
+  ]);
+  const [result, setResult] = useState(null);
+  const [appState, setAppState] = useState(AppState.currentState ?? "active");
+  const batteryLevel = useRef(1);
+
+  // ==========================================
+  // NATIVE BATTERY AND APP STATE
+  // ==========================================
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      setAppState(AppState.currentState ?? "active");
+
+      // An unavailable battery reading should not trigger low-power mode.
+      function updateBattery(level) {
+        batteryLevel.current =
+          Number.isFinite(level) && level >= 0 && level <= 1 ? level : 1;
+      }
+
+      Battery.getBatteryLevelAsync()
+        .then((level) => {
+          if (active) updateBattery(level);
+        })
+        .catch(() => {});
+
+      const batterySubscription = Battery.addBatteryLevelListener((event) => {
+        updateBattery(event.batteryLevel);
+      });
+      const appSubscription = AppState.addEventListener("change", setAppState);
+
+      return () => {
+        active = false;
+        batterySubscription.remove();
+        appSubscription.remove();
+      };
+    }, []),
+  );
+
+  // ==========================================
+  // FETCH LIVE TRANSIT ESTIMATES
+  // ==========================================
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!stopId || invalidRoute || appState !== "active") return;
+
+      let active = true;
+      let timer;
+      let requestTimeout;
+      let controller;
+
+      // Show a loading indicator when switching stops or manually refreshing.
+      setResult({ key: requestKey, status: "loading", arrivals: [] });
+
+      async function refreshDepartures() {
+        if (!active) return;
+        controller = new AbortController();
+
+        // A timed-out download should not keep the card loading forever.
+        requestTimeout = setTimeout(() => controller.abort(), 15000);
+
+        try {
+          const feed = await fetchTranslinkFeed(
+            "gtfsrealtime",
+            controller.signal,
+          );
+          if (!active) return;
+          if (controller.signal.aborted)
+            throw new Error("Transit request timed out.");
+
+          const updatedAt = Date.now();
+          const feedSeconds = Number(feed.header?.timestamp);
+
+          // Avoid presenting an old feed as a fresh prediction.
+          if (
+            Number.isFinite(feedSeconds) &&
+            feedSeconds > 0 &&
+            updatedAt - feedSeconds * 1000 > 5 * 60 * 1000
+          ) {
+            throw new Error("The TransLink feed is not current.");
+          }
+
+          // Route filtering happens inside the helper, before taking five results.
+          const arrivals = getUpcomingDepartures(
+            feed,
+            stopId,
+            updatedAt,
+            preferredRoute,
+          );
+
+          setResult({ key: requestKey, status: "ready", arrivals, updatedAt });
+        } catch (err) {
+          if (!active) return;
+          console.log("Home transit request failed:", err.message);
+          setResult({ key: requestKey, status: "error", arrivals: [] });
+        } finally {
+          clearTimeout(requestTimeout);
+          // Wait for the download to finish before scheduling the next request.
+          // Low battery: refresh once per minute instead of every 30 seconds.
+          if (active) {
+            timer = setTimeout(
+              refreshDepartures,
+              batteryLevel.current <= 0.2 ? 60000 : 30000,
+            );
+          }
+        }
+      }
+
+      refreshDepartures();
+
+      // Stop polling when leaving Home, changing the stop, or backgrounding the app.
+      return () => {
+        active = false;
+        controller?.abort();
+        clearTimeout(requestTimeout);
+        clearTimeout(timer);
+      };
+    }, [stopId, preferredRoute, invalidRoute, requestKey, appState]),
+  );
+
+  // Ignore predictions belonging to a previously selected stop or route.
+  const currentResult = result?.key === requestKey ? result : null;
+  const isLoading = !currentResult || currentResult.status === "loading";
+  const currentTime = Math.max(now.getTime(), currentResult?.updatedAt || 0);
+  const arrivals = (currentResult?.arrivals || []).filter(
+    (item) => item.time >= currentTime,
+  );
+
+  function openSchedule() {
+    navigation.navigate("Schedule");
+  }
+
+  return (
+    <View style={styles.card}>
+      <View style={styles.sectionHeader}>
+        <View style={styles.sectionHeading}>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>
+            Upcoming bus departures
+          </Text>
+          {stop && (
+            <>
+              <Text style={[styles.destinationName, { color: dark }]}>
+                {stop.name}
+              </Text>
+              <Text style={styles.smallText}>
+                Stop #{stop.ref} ·{" "}
+                {preferredRoute ? `Route ${preferredRoute}` : "All routes"}
+              </Text>
+            </>
+          )}
+        </View>
+        <Ionicons name="bus-outline" size={23} color={accent} />
+      </View>
+
+      {/* A boarding stop is optional for existing and new commutes. */}
+      {!stopId || invalidRoute ? (
+        <>
+          <Text style={styles.emptyText}>
+            {invalidRoute
+              ? "Your preferred route is no longer listed for this stop."
+              : stopNumber
+                ? "The saved stop is not in the current stop list."
+                : "Link a boarding stop to this commute to see live transit estimates."}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={openSchedule}
+            style={styles.retryButton}
+          >
+            <Text style={[styles.linkText, { color: dark }]}>
+              Edit boarding stop in Schedule
+            </Text>
+          </Pressable>
+        </>
+      ) : (
+        <>
+          <Text style={styles.smallText}>
+            Live estimates from now, not for your planned departure time.
+          </Text>
+
+          {isLoading ? (
+            <ActivityIndicator color={accent} style={styles.weatherLoading} />
+          ) : currentResult.status === "error" ? (
+            <Text style={styles.emptyText}>
+              Live transit estimates are unavailable. They will refresh
+              automatically; you can also use the Home refresh button.
+            </Text>
+          ) : arrivals.length === 0 ? (
+            <Text style={styles.emptyText}>
+              No upcoming live estimates for this stop and route. This does not
+              mean there is no scheduled service.
+            </Text>
+          ) : (
+            <View style={styles.transitList}>
+              {arrivals.map((arrival, index) => {
+                const minutes = Math.ceil((arrival.time - currentTime) / 60000);
+                return (
+                  <View
+                    key={arrival.id}
+                    style={[
+                      styles.transitRow,
+                      index > 0 && styles.commuteDivider,
+                    ]}
+                  >
+                    <View
+                      style={[styles.transitRoute, { backgroundColor: tint }]}
+                    >
+                      <Text style={[styles.transitRouteText, { color: dark }]}>
+                        {arrival.route}
+                      </Text>
+                    </View>
+                    <View style={styles.commuteDetails}>
+                      <Text style={styles.commuteName}>
+                        {arrival.destination || "Destination unavailable"}
+                      </Text>
+                      <Text style={styles.smallText}>
+                        {arrival.kind === "departure"
+                          ? "Predicted departure"
+                          : "Arrival estimate only"}
+                      </Text>
+                    </View>
+                    <Text style={[styles.transitTime, { color: dark }]}>
+                      {minutes <= 1 ? "Due" : `${minutes} min`}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+
+          {currentResult?.status === "ready" && (
+            <Text style={styles.smallText}>
+              Last refreshed:{" "}
+              {new Date(currentResult.updatedAt).toLocaleTimeString("en-CA", {
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
+            </Text>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            onPress={openSchedule}
+            style={styles.retryButton}
+          >
+            <Text style={[styles.linkText, { color: dark }]}>
+              Change stop or route
+            </Text>
+          </Pressable>
+        </>
+      )}
+      <Text style={styles.source}>
+        Route and arrival data used in this product or service is provided by
+        permission of TransLink. TransLink assumes no responsibility for the
+        accuracy or currency of the Data used in this product or service.
+      </Text>
+    </View>
+  );
 }
 
 // ==========================================
@@ -812,7 +1108,7 @@ export default function HomeScreen({ navigation, color }) {
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Refresh weather and commutes"
+          accessibilityLabel="Refresh weather, commutes and transit"
           onPress={refresh}
           style={({ pressed }) => [
             styles.refreshButton,
@@ -920,6 +1216,22 @@ export default function HomeScreen({ navigation, color }) {
             </View>
           )}
         </View>
+
+        {/* =====================================
+            LIVE TRANSIT FOR THE NEXT COMMUTE
+        ===================================== */}
+        {!loading && !error && next && (
+          <LiveDeparturesCard
+            key={uid + ":" + next.id}
+            commute={next}
+            now={now}
+            refreshNumber={refreshNumber}
+            navigation={navigation}
+            accent={accent}
+            dark={dark}
+            tint={tint}
+          />
+        )}
 
         {/* =====================================
             DESTINATION WEATHER CARD
@@ -1429,6 +1741,41 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#54585A",
     marginTop: 3,
+  },
+
+  // ==========================================
+  // LIVE TRANSIT CARD
+  // ==========================================
+
+  transitList: {
+    marginTop: 8,
+  },
+
+  transitRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    paddingVertical: 11,
+  },
+
+  transitRoute: {
+    minWidth: 44,
+    minHeight: 34,
+    paddingHorizontal: 7,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  transitRouteText: {
+    fontSize: 15,
+    fontWeight: "700",
+  },
+
+  transitTime: {
+    fontSize: 16,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
   },
 
   // ==========================================
