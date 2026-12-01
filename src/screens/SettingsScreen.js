@@ -60,7 +60,7 @@ function OptionRow({ label, icon, options, selected, onSelect }) {
           );
         })}
       </View>
-    </ScrollView>
+    </View>
   );
 }
 
