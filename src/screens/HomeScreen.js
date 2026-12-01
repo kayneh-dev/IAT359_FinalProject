@@ -10,10 +10,13 @@ import {
   View,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import * as Location from "expo-location";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { collection, getDocs } from "firebase/firestore";
 import { db, firebase_auth } from "../firebaseConfig";
 import { themes } from "../theme";
+import { cities, findClosestCity } from "../cities";
+import { formatTemperature, formatTime, formatWind } from "../units";
 
 // ==========================================
 // THEME COLOURS
@@ -40,12 +43,6 @@ const homePalettes = {
 // ==========================================
 // REUSABLE UI COMPONENTS
 // ==========================================
-
-function formatWeatherValue(value, suffix) {
-  return Number.isFinite(value)
-    ? `${Math.round(value)}${suffix}`
-    : "Unavailable";
-}
 
 function WeatherMetric({ label, value, icon, accent }) {
   return (
@@ -85,8 +82,7 @@ function QuickAction({ title, icon, onPress, accent, tint }) {
 
 const WEATHER_URL =
   "https://api.open-meteo.com/v1/forecast" +
-  "?latitude=49.2827&longitude=-123.1207" +
-  "&current=temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m" +
+  "?current=temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m" +
   "&timezone=America%2FVancouver";
 
 // Convert weather codes into readable labels and icons.
@@ -223,7 +219,26 @@ function dateLabel(date, now) {
 // HOME SCREEN
 // ==========================================
 
-export default function HomeScreen({ navigation, color }) {
+async function getClosestCity() {
+  try {
+    const { status } = await Location.requestForegroundPermissionsAsync();
+    if (status !== "granted") {
+      return "Vancouver";
+    }
+
+    const location = await Location.getCurrentPositionAsync({});
+    const closest = findClosestCity(
+      location.coords.latitude,
+      location.coords.longitude,
+    );
+    return closest || "Vancouver";
+  } catch (error) {
+    console.log("Location failed:", error.message);
+    return "Vancouver";
+  }
+}
+
+export default function HomeScreen({ navigation, color, preferences }) {
   const user = firebase_auth.currentUser;
   const uid = user?.uid;
 
@@ -232,6 +247,7 @@ export default function HomeScreen({ navigation, color }) {
   // State management
   const [commutes, setCommutes] = useState([]);
   const [weather, setWeather] = useState(null);
+  const [weatherCity, setWeatherCity] = useState("Local");
 
   const [loading, setLoading] = useState(true);
   const [weatherLoading, setWeatherLoading] = useState(true);
@@ -304,7 +320,19 @@ export default function HomeScreen({ navigation, color }) {
         setWeatherError("");
 
         try {
-          const response = await fetch(WEATHER_URL);
+          // city picked in settings, or the closest one
+          let cityName = preferences.city;
+          if (cityName === "Auto") {
+            cityName = await getClosestCity();
+          }
+          if (active) setWeatherCity(cityName);
+
+          // coordinates of that city
+          const city = cities.find((item) => item.name === cityName);
+          const url =
+            WEATHER_URL + "&latitude=" + city.lat + "&longitude=" + city.lng;
+
+          const response = await fetch(url);
 
           if (!response.ok)
             throw new Error("Weather server returned " + response.status);
@@ -337,7 +365,7 @@ export default function HomeScreen({ navigation, color }) {
         active = false;
         clearInterval(timer);
       };
-    }, [uid, refreshNumber]),
+    }, [uid, refreshNumber, preferences.city]),
   );
 
   // ==========================================
@@ -493,7 +521,7 @@ export default function HomeScreen({ navigation, color }) {
             </View>
           ) : next ? (
             <View style={styles.heroBody}>
-              <Text style={styles.heroTime}>{next.time}</Text>
+              <Text style={styles.heroTime}>{formatTime(next.time, preferences.timeFormat)}</Text>
 
               <Text style={styles.heroName}>{next.name}</Text>
 
@@ -539,7 +567,7 @@ export default function HomeScreen({ navigation, color }) {
           <View style={styles.sectionHeader}>
             <View style={styles.sectionHeading}>
               <Text accessibilityRole="header" style={styles.sectionTitle}>
-                Vancouver weather
+                {weatherCity} weather
               </Text>
 
               <Text style={styles.smallText}>Current conditions</Text>
@@ -568,7 +596,7 @@ export default function HomeScreen({ navigation, color }) {
               <View style={styles.weatherSummary}>
                 <View style={styles.weatherDetails}>
                   <Text style={styles.temperature}>
-                    {formatWeatherValue(weather.temperature_2m, "°C")}
+                    {formatTemperature(weather.temperature_2m, preferences.tempUnit)}
                   </Text>
 
                   <Text style={styles.condition}>{weatherDisplay.label}</Text>
@@ -601,14 +629,14 @@ export default function HomeScreen({ navigation, color }) {
               <View style={styles.metricsRow}>
                 <WeatherMetric
                   label="Feels like"
-                  value={formatWeatherValue(weather.apparent_temperature, "°C")}
+                  value={formatTemperature(weather.apparent_temperature, preferences.tempUnit)}
                   icon="thermometer-outline"
                   accent={accent}
                 />
 
                 <WeatherMetric
                   label="Wind"
-                  value={formatWeatherValue(weather.wind_speed_10m, " km/h")}
+                  value={formatWind(weather.wind_speed_10m, preferences.windUnit)}
                   icon="speedometer-outline"
                   accent={accent}
                 />
@@ -726,7 +754,7 @@ export default function HomeScreen({ navigation, color }) {
                 </View>
 
                 <Text style={[styles.commuteTime, { color: dark }]}>
-                  {commute.time}
+                  {formatTime(commute.time, preferences.timeFormat)}
                 </Text>
               </View>
             ))

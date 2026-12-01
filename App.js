@@ -6,7 +6,9 @@ import { firebase_auth } from "./src/firebaseConfig";
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { themes } from "./src/theme";
+import { defaultPreferences } from "./src/units";
 import MainTabs from "./src/MainTabs";
+import EditNameScreen from "./src/screens/EditNameScreen";
 import SignInScreen from "./src/screens/SignInScreen";
 
 const Stack = createNativeStackNavigator();
@@ -27,6 +29,22 @@ export default function App() {
     );
   }
 
+  // units + time format
+  const [preferences, setPreferences] = useState(defaultPreferences);
+
+  useEffect(() => {
+    AsyncStorage.getItem("preferences")
+      .then((saved) => {if (saved) setPreferences({ ...defaultPreferences, ...JSON.parse(saved) });})
+      .catch((e) => console.log("Failed to load preferences", e));
+  }, []);
+
+  function changePreference(name, value) {
+    const updated = { ...preferences, [name]: value };
+    setPreferences(updated);
+    AsyncStorage.setItem("preferences", JSON.stringify(updated))
+      .catch((e) => console.log("Failed to save preferences", e));
+  }
+
   useEffect(() => {
     // login check (null = logged out)
     onAuthStateChanged(firebase_auth, (user) => {console.log("user", user);
@@ -39,6 +57,7 @@ export default function App() {
     <NavigationContainer>
       <Stack.Navigator initialRouteName="SignIn">
         {user ? (
+          <>
           <Stack.Screen
             name="Main"
             options={{ headerShown: false }}
@@ -47,9 +66,15 @@ export default function App() {
                 themeKey={themeKey}
                 color={color}
                 setThemeKey={changeTheme}
+                preferences={preferences}
+                changePreference={changePreference}
               />
             )}
           </Stack.Screen>
+          <Stack.Screen name="EditName" options={{ headerShown: false }}>
+            {(props) => <EditNameScreen {...props} color={color} />}
+          </Stack.Screen>
+          </>
         ) : (
           <Stack.Screen
             name="SignIn"
