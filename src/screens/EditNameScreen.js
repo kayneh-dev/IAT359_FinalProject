@@ -1,18 +1,28 @@
-import { useThemedStyles } from "../theme";
+import { useAppTheme } from "../theme";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { updateProfile } from "firebase/auth";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { firebase_auth } from "../firebaseConfig";
 
-export default function EditNameScreen({ navigation, color }) {
-  const { palette, styles } = useThemedStyles(createStyles);
-  const [name, setName] = useState(
-    firebase_auth.currentUser?.displayName || "",
-  );
+export default function EditNameScreen({ navigation }) {
+  // get the theme colors and make the styles
+  const palette = useAppTheme();
+  const styles = createStyles(palette);
+
+  // start the input with the current name if there is one
+  const user = firebase_auth.currentUser;
+  let currentName = "";
+  if (user && user.displayName) {
+    currentName = user.displayName;
+  }
+
+  const [name, setName] = useState(currentName);
   const [saving, setSaving] = useState(false);
 
+  // save the new name to firebase
   async function saveName() {
+    // don't allow an empty name
     if (!name.trim()) {
       alert("Please enter a name.");
       return;
@@ -34,10 +44,10 @@ export default function EditNameScreen({ navigation, color }) {
     <View style={styles.container}>
       <Pressable style={styles.backButton} onPress={() => navigation.goBack()}>
         <Ionicons name="chevron-back" size={20} color={palette.accent} />
-        <Text style={[styles.backText, { color: palette.dark }]}>Settings</Text>
+        <Text style={styles.backText}>Settings</Text>
       </Pressable>
 
-      <Text style={[styles.title, { color: palette.dark }]}>Change name</Text>
+      <Text style={styles.title}>Change name</Text>
 
       <Text style={styles.label}>Name</Text>
       <TextInput
@@ -50,7 +60,7 @@ export default function EditNameScreen({ navigation, color }) {
       />
 
       <Pressable
-        style={[styles.button, { backgroundColor: palette.primary }]}
+        style={styles.button}
         onPress={saveName}
         disabled={saving}
       >
@@ -60,6 +70,7 @@ export default function EditNameScreen({ navigation, color }) {
   );
 }
 
+// styles use the theme colors
 function createStyles(palette) {
   return StyleSheet.create({
     container: {
@@ -75,11 +86,12 @@ function createStyles(palette) {
       marginBottom: 16,
     },
     backText: {
+      color: palette.dark,
       fontSize: 16,
       fontWeight: "600",
     },
     title: {
-      color: palette.text,
+      color: palette.dark,
       fontSize: 28,
       fontWeight: "bold",
       marginBottom: 20,
@@ -100,6 +112,7 @@ function createStyles(palette) {
       marginBottom: 16,
     },
     button: {
+      backgroundColor: palette.primary,
       borderRadius: 12,
       paddingVertical: 14,
       alignItems: "center",

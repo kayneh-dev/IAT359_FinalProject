@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {AccessibilityInfo, ActivityIndicator, Animated, AppState, Pressable, ScrollView, StyleSheet, Text, View,} from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -6,7 +6,7 @@ import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { collection, getDocs } from "firebase/firestore";
 
 import { db, firebase_auth } from "../firebaseConfig";
-import { useThemedStyles } from "../theme";
+import { useAppTheme } from "../theme";
 import * as Location from "expo-location";
 import { cities, findClosestCity } from "../cities";
 import {defaultPreferences, formatTemperature, formatWind, formatTime, formatTimestamp,} from "../units";
@@ -14,9 +14,10 @@ import * as Battery from "expo-battery";
 import { getTranslinkStop } from "../translinkStops";
 import {fetchTranslinkFeed, getUpcomingDepartures,} from "../translinkRealtime";
 
-// Compact inline weather measurement, without a separate metric box.
+// one small weather measurement
 function WeatherMetric({ label, value, icon, accent }) {
-  const { palette, styles } = useThemedStyles(createStyles);
+  const palette = useAppTheme();
+  const styles = createStyles(palette);
   return (
     <View style={styles.metric}>
       <Ionicons name={icon} size={16} color={accent} />
@@ -27,31 +28,31 @@ function WeatherMetric({ label, value, icon, accent }) {
   );
 }
 
-// weather api
-// Manual cities use reference coordinates; Auto uses the device coordinates.
+// weather api url, the coordinates get added later
 const WEATHER_URL =
   "https://api.open-meteo.com/v1/forecast" +
   "?current=temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m" +
   "&timezone=America%2FVancouver";
 
-// Manual city selection does not request GPS. Auto uses GPS and reverse geocoding.
-// Vancouver is a clearly identified fallback, not a detected location.
+// find which city to show weather for, vancouver is the fallback
 async function resolveWeatherCity(preferredCity) {
   const fallback = cities.find((city) => city.name === "Vancouver");
 
-  // Manual city selection
+  // user picked a city
   if (preferredCity !== "Auto") {
     const selected = cities.find((city) => city.name === preferredCity);
 
-    return selected
-      ? { city: selected, description: "" }
-      : {
-          city: fallback,
-          description: "Selected city unavailable · fallback",
-        };
+    if (selected) {
+      return { city: selected, description: "" };
+    }
+
+    return {
+      city: fallback,
+      description: "Selected city unavailable · fallback",
+    };
   }
 
-  // Automatic location detection
+  // auto mode uses gps
   try {
     const { status } = await Location.requestForegroundPermissionsAsync();
 
@@ -62,18 +63,19 @@ async function resolveWeatherCity(preferredCity) {
       };
     }
 
-    // Retrieve the device's current coordinates
+    // get the current coordinates
     const position = await Location.getCurrentPositionAsync({
       accuracy: Location.Accuracy.Balanced,
     });
 
-    const { latitude, longitude } = position.coords;
+    const latitude = position.coords.latitude;
+    const longitude = position.coords.longitude;
 
     if (!validCoordinates(latitude, longitude)) {
       throw new Error("Invalid location coordinates");
     }
 
-    // Convert GPS coordinates into a city name
+    // turn the coordinates into a city name
     let cityName = "";
 
     try {
@@ -82,19 +84,25 @@ async function resolveWeatherCity(preferredCity) {
         longitude,
       });
 
-      cityName = addresses[0]?.city?.trim() || "";
-    } catch {
-      // Weather can still load if reverse geocoding fails.
+      if (addresses.length > 0 && addresses[0].city) {
+        cityName = addresses[0].city.trim();
+      }
+    } catch (error) {
+      // weather can still load if this fails
     }
 
-    // Use the nearest city only as a backup label
+    // use the nearest city as a backup name
     if (!cityName) {
       const nearestCity = findClosestCity(latitude, longitude);
 
-      cityName = nearestCity ? `Near ${nearestCity}` : "Current location";
+      if (nearestCity) {
+        cityName = "Near " + nearestCity;
+      } else {
+        cityName = "Current location";
+      }
     }
 
-    // Retrieve weather using the device's coordinates
+    // send back the device coordinates
     return {
       city: {
         name: cityName,
@@ -103,7 +111,7 @@ async function resolveWeatherCity(preferredCity) {
       },
       description: "",
     };
-  } catch {
+  } catch (error) {
     return {
       city: fallback,
       description: "Location unavailable · fallback",
@@ -115,9 +123,7 @@ function getCurrentWeatherUrl(city) {
   return WEATHER_URL + "&latitude=" + city.lat + "&longitude=" + city.lng;
 }
 
-// location validation
-
-// Validate the GPS coordinates used for automatic city detection.
+// check that the gps coordinates are valid
 function validCoordinates(latitude, longitude) {
   return (
     Number.isFinite(latitude) &&
@@ -129,10 +135,7 @@ function validCoordinates(latitude, longitude) {
   );
 }
 
-// weather conditions and icons
-
-// Convert Open-Meteo weather codes into
-// readable descriptions and corresponding icons.
+// turn a weather code into a label and icon
 function getWeatherDisplay(code) {
   if (code === 0) {
     return {
@@ -203,46 +206,45 @@ function getWeatherDisplay(code) {
   };
 }
 
-// weather travel advice
-
-// Generate advice using the retrieved weather conditions.
+// give travel advice based on the weather
 function weatherAdvice(weather) {
   const code = weather.weather_code;
 
-  // Check whether the apparent temperature is
-  // 5 degrees Celsius or lower.
+  // cold means it feels like 5 degrees or lower
   const cold =
     Number.isFinite(weather.apparent_temperature) &&
     weather.apparent_temperature <= 5;
 
-  // Thunderstorms
+  // thunderstorms
   if (code >= 95) {
     return "Check weather alerts.";
   }
 
-  // Freezing rain or drizzle
+  // freezing rain or drizzle
   if ([56, 57, 66, 67].includes(code)) {
     return "Allow extra time for icy conditions.";
   }
 
-  // Snow conditions
+  // snow
   if ((code >= 71 && code <= 77) || code === 85 || code === 86) {
     return "Allow extra time for winter weather.";
   }
 
-  // Fog
+  // fog
   if (code === 45 || code === 48) {
     return "Take extra care in fog.";
   }
 
-  // Rain conditions
+  // rain
   if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
-    return cold
-      ? "Bring an umbrella and warm jacket."
-      : "Bring an umbrella or rain jacket.";
+    if (cold) {
+      return "Bring an umbrella and warm jacket.";
+    }
+
+    return "Bring an umbrella or rain jacket.";
   }
 
-  // Cold weather
+  // cold weather
   if (cold) {
     return "Wear a warm jacket.";
   }
@@ -250,22 +252,19 @@ function weatherAdvice(weather) {
   return "Check the weather before heading out.";
 }
 
-// commute date and time
-
-// Find the next occurrence of a recurring commute.
-// The calculation uses the device's local time.
+// find the next time a repeating commute happens
 function getNextDeparture(commute, now) {
-  // Make sure the saved commute contains valid data.
+  // make sure the saved commute is valid
   if (!Array.isArray(commute.days) || typeof commute.time !== "string") {
     return null;
   }
 
-  // Check the 24-hour time format.
+  // time has to be in 24 hour HH:MM format
   const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(commute.time);
 
   if (!match) return null;
 
-  // Check today and the next seven days.
+  // check today and the next seven days
   for (let offset = 0; offset <= 7; offset++) {
     const departure = new Date(now);
 
@@ -273,8 +272,7 @@ function getNextDeparture(commute, now) {
 
     departure.setHours(Number(match[1]), Number(match[2]), 0, 0);
 
-    // Check whether the weekday matches
-    // and the departure has not passed.
+    // right weekday and not already passed
     if (
       commute.days.includes(departure.getDay()) &&
       departure.getTime() > now.getTime()
@@ -286,15 +284,9 @@ function getNextDeparture(commute, now) {
   return null;
 }
 
-// Convert a date into Today, Tomorrow,
-// or a readable future date.
+// show a date as today, tomorrow or a short date
 function dateLabel(date, now) {
-  const sameDay = (a, b) =>
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate();
-
-  if (sameDay(date, now)) {
+  if (date.toDateString() === now.toDateString()) {
     return "Today";
   }
 
@@ -302,7 +294,7 @@ function dateLabel(date, now) {
 
   tomorrow.setDate(now.getDate() + 1);
 
-  if (sameDay(date, tomorrow)) {
+  if (date.toDateString() === tomorrow.toDateString()) {
     return "Tomorrow";
   }
 
@@ -313,10 +305,7 @@ function dateLabel(date, now) {
   });
 }
 
-// transit card
-
-// Live information describes buses from the current time.
-// It is not a timetable forecast for a future planned commute.
+// live buses from right now, not a schedule for later
 function LiveDeparturesCard({
   commute,
   now,
@@ -327,42 +316,55 @@ function LiveDeparturesCard({
   tint,
   timeFormat,
 }) {
-  const { palette, styles } = useThemedStyles(createStyles);
-  // Resolve the current GTFS stop ID from the saved public stop number.
-  const stopNumber = String(commute.boardingStopNumber ?? "");
-  const stop = getTranslinkStop(stopNumber);
-  const stopId = stop?.stopId ?? null;
-  const preferredRoute = String(commute.preferredRoute ?? "");
-  const routes = (stop?.routes || "").split(",").map((route) => route.trim());
-  const invalidRoute = !!preferredRoute && !routes.includes(preferredRoute);
+  const palette = useAppTheme();
+  const styles = createStyles(palette);
 
-  // Identify the request so a previous stop's predictions cannot appear here.
-  const requestKey = JSON.stringify([
-    commute.id,
-    stopId,
-    preferredRoute,
-    refreshNumber,
-  ]);
+  // look up the stop using the saved stop number
+  let stopNumber = "";
+  if (commute.boardingStopNumber) {
+    stopNumber = String(commute.boardingStopNumber);
+  }
+
+  const stop = getTranslinkStop(stopNumber);
+  let stopId = null;
+  let routes = [];
+  if (stop) {
+    stopId = stop.stopId;
+    if (stop.routes) {
+      routes = stop.routes.split(",").map((route) => route.trim());
+    }
+  }
+
+  let preferredRoute = "";
+  if (commute.preferredRoute) {
+    preferredRoute = String(commute.preferredRoute);
+  }
+  const invalidRoute = preferredRoute !== "" && !routes.includes(preferredRoute);
+
+  // keys so old results from another stop are not shown
+  const expansionKey = commute.id + "|" + stopId + "|" + preferredRoute;
+  const requestKey = expansionKey + "|" + refreshNumber;
   const [result, setResult] = useState(null);
-  const [appState, setAppState] = useState(AppState.currentState ?? "active");
+  const [appState, setAppState] = useState(AppState.currentState || "active");
   const batteryLevel = useRef(1);
 
-  // Show the next two predictions first; expand to see all available buses.
-  // Keep the expansion tied to the current stop and route.
+  // shows two buses first, can expand to see all
   const [expandedKey, setExpandedKey] = useState(null);
-  const expansionKey = JSON.stringify([commute.id, stopId, preferredRoute]);
   const expanded = expandedKey === expansionKey;
 
-// native battery and app state
+  // watch the battery level and app state
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      setAppState(AppState.currentState ?? "active");
+      setAppState(AppState.currentState || "active");
 
-      // An unavailable battery reading should not trigger low-power mode.
+      // a bad reading should not count as low battery
       function updateBattery(level) {
-        batteryLevel.current =
-          Number.isFinite(level) && level >= 0 && level <= 1 ? level : 1;
+        if (Number.isFinite(level) && level >= 0 && level <= 1) {
+          batteryLevel.current = level;
+        } else {
+          batteryLevel.current = 1;
+        }
       }
 
       Battery.getBatteryLevelAsync()
@@ -384,7 +386,7 @@ function LiveDeparturesCard({
     }, []),
   );
 
-// live transit estimates
+  // load live bus times
   useFocusEffect(
     useCallback(() => {
       if (!stopId || invalidRoute || appState !== "active") return;
@@ -394,14 +396,14 @@ function LiveDeparturesCard({
       let requestTimeout;
       let controller;
 
-      // Show a loading indicator when switching stops or manually refreshing.
+      // show loading when the stop changes or on refresh
       setResult({ key: requestKey, status: "loading", arrivals: [] });
 
       async function refreshDepartures() {
         if (!active) return;
         controller = new AbortController();
 
-        // A timed-out download should not keep the card loading forever.
+        // give up after 15 seconds
         requestTimeout = setTimeout(() => controller.abort(), 15000);
 
         try {
@@ -414,9 +416,12 @@ function LiveDeparturesCard({
             throw new Error("Transit request timed out.");
 
           const updatedAt = Date.now();
-          const feedSeconds = Number(feed.header?.timestamp);
+          let feedSeconds = 0;
+          if (feed.header) {
+            feedSeconds = Number(feed.header.timestamp);
+          }
 
-          // Avoid presenting an old feed as a fresh prediction.
+          // don't use a feed older than 5 minutes
           if (
             Number.isFinite(feedSeconds) &&
             feedSeconds > 0 &&
@@ -425,7 +430,7 @@ function LiveDeparturesCard({
             throw new Error("The TransLink feed is not current.");
           }
 
-          // Route filtering happens inside the helper, before taking five results.
+          // get the buses for this stop and route
           const arrivals = getUpcomingDepartures(
             feed,
             stopId,
@@ -440,25 +445,25 @@ function LiveDeparturesCard({
           setResult({ key: requestKey, status: "error", arrivals: [] });
         } finally {
           clearTimeout(requestTimeout);
-          // Wait for the download to finish before scheduling the next request.
-          // Low battery: refresh once per minute instead of every 30 seconds.
+          // refresh every 30 seconds, or 60 to save battery
           if (active) {
-            timer = setTimeout(
-              refreshDepartures,
-              palette.powerSaving || batteryLevel.current <= 0.2
-                ? 60000
-                : 30000,
-            );
+            let delay = 30000;
+            if (palette.powerSaving || batteryLevel.current <= 0.2) {
+              delay = 60000;
+            }
+            timer = setTimeout(refreshDepartures, delay);
           }
         }
       }
 
       refreshDepartures();
 
-      // Stop polling when leaving Home, changing the stop, or backgrounding the app.
+      // stop refreshing when leaving the screen
       return () => {
         active = false;
-        controller?.abort();
+        if (controller) {
+          controller.abort();
+        }
         clearTimeout(requestTimeout);
         clearTimeout(timer);
       };
@@ -472,15 +477,27 @@ function LiveDeparturesCard({
     ]),
   );
 
-  // Ignore predictions belonging to a previously selected stop or route.
-  const currentResult = result?.key === requestKey ? result : null;
-  const isLoading = !currentResult || currentResult.status === "loading";
-  const currentTime = Math.max(now.getTime(), currentResult?.updatedAt || 0);
-  const arrivals = (currentResult?.arrivals || []).filter(
-    (item) => item.time >= currentTime,
-  );
+  // ignore results from an old stop or route
+  let currentResult = null;
+  if (result && result.key === requestKey) {
+    currentResult = result;
+  }
 
-  const visibleArrivals = expanded ? arrivals : arrivals.slice(0, 2);
+  const isLoading = !currentResult || currentResult.status === "loading";
+
+  let currentTime = now.getTime();
+  let arrivals = [];
+  if (currentResult) {
+    if (currentResult.updatedAt) {
+      currentTime = Math.max(currentTime, currentResult.updatedAt);
+    }
+    arrivals = currentResult.arrivals.filter((item) => item.time >= currentTime);
+  }
+
+  let visibleArrivals = arrivals.slice(0, 2);
+  if (expanded) {
+    visibleArrivals = arrivals;
+  }
   const canExpand = arrivals.length > 2;
 
   function openSchedule() {
@@ -488,9 +505,75 @@ function LiveDeparturesCard({
   }
 
   function toggleDepartures() {
-    setExpandedKey((current) =>
-      current === expansionKey ? null : expansionKey,
+    if (expanded) {
+      setExpandedKey(null);
+    } else {
+      setExpandedKey(expansionKey);
+    }
+  }
+
+  // pick what to show in the departures list
+  let departureContent;
+  if (isLoading) {
+    departureContent = (
+      <ActivityIndicator color={accent} style={styles.weatherLoading} />
     );
+  } else if (currentResult.status === "error") {
+    departureContent = (
+      <Text style={styles.emptyText}>
+        Live departures unavailable. Retrying automatically.
+      </Text>
+    );
+  } else if (arrivals.length === 0) {
+    departureContent = (
+      <Text style={styles.emptyText}>No live predictions available.</Text>
+    );
+  } else {
+    departureContent = (
+      <View style={styles.transitList}>
+        {visibleArrivals.map((arrival, index) => {
+          const minutes = Math.ceil((arrival.time - currentTime) / 60000);
+          return (
+            <View
+              key={arrival.id}
+              style={[
+                styles.transitRow,
+                index > 0 && styles.commuteDivider,
+              ]}
+            >
+              <View
+                style={[styles.transitRoute, { backgroundColor: tint }]}
+              >
+                <Text style={[styles.transitRouteText, { color: dark }]}>
+                  {arrival.route}
+                </Text>
+              </View>
+              <View style={styles.commuteDetails}>
+                <Text style={styles.transitDestination}>
+                  {arrival.destination || "Destination unavailable"}
+                </Text>
+                {arrival.kind !== "departure" && (
+                  <Text style={styles.smallText}>
+                    Arrival estimate only
+                  </Text>
+                )}
+              </View>
+              <Text style={[styles.transitTime, { color: dark }]}>
+                {minutes <= 1 ? "Due" : `${minutes} min`}
+              </Text>
+            </View>
+          );
+        })}
+      </View>
+    );
+  }
+
+  // message to show when there is no usable stop
+  let stopMessage = "Choose a boarding stop in Schedule.";
+  if (invalidRoute) {
+    stopMessage = "Preferred route unavailable at this stop.";
+  } else if (stopNumber) {
+    stopMessage = "Saved stop unavailable.";
   }
 
   return (
@@ -530,16 +613,10 @@ function LiveDeparturesCard({
         </View>
       )}
 
-      {/* A boarding stop is optional for existing and new commutes. */}
+      {/* boarding stop is optional */}
       {!stopId || invalidRoute ? (
         <>
-          <Text style={styles.emptyText}>
-            {invalidRoute
-              ? "Preferred route unavailable at this stop."
-              : stopNumber
-                ? "Saved stop unavailable."
-                : "Choose a boarding stop in Schedule."}
-          </Text>
+          <Text style={styles.emptyText}>{stopMessage}</Text>
           <Pressable
             accessibilityRole="button"
             onPress={openSchedule}
@@ -552,53 +629,9 @@ function LiveDeparturesCard({
         </>
       ) : (
         <>
-          {isLoading ? (
-            <ActivityIndicator color={accent} style={styles.weatherLoading} />
-          ) : currentResult.status === "error" ? (
-            <Text style={styles.emptyText}>
-              Live departures unavailable. Retrying automatically.
-            </Text>
-          ) : arrivals.length === 0 ? (
-            <Text style={styles.emptyText}>No live predictions available.</Text>
-          ) : (
-            <View style={styles.transitList}>
-              {visibleArrivals.map((arrival, index) => {
-                const minutes = Math.ceil((arrival.time - currentTime) / 60000);
-                return (
-                  <View
-                    key={arrival.id}
-                    style={[
-                      styles.transitRow,
-                      index > 0 && styles.commuteDivider,
-                    ]}
-                  >
-                    <View
-                      style={[styles.transitRoute, { backgroundColor: tint }]}
-                    >
-                      <Text style={[styles.transitRouteText, { color: dark }]}>
-                        {arrival.route}
-                      </Text>
-                    </View>
-                    <View style={styles.commuteDetails}>
-                      <Text style={styles.transitDestination}>
-                        {arrival.destination || "Destination unavailable"}
-                      </Text>
-                      {arrival.kind !== "departure" && (
-                        <Text style={styles.smallText}>
-                          Arrival estimate only
-                        </Text>
-                      )}
-                    </View>
-                    <Text style={[styles.transitTime, { color: dark }]}>
-                      {minutes <= 1 ? "Due" : `${minutes} min`}
-                    </Text>
-                  </View>
-                );
-              })}
-            </View>
-          )}
+          {departureContent}
 
-          {currentResult?.status === "ready" && (
+          {currentResult && currentResult.status === "ready" && (
             <View style={styles.transitFooter}>
               <Text style={styles.updateTime}>
                 Updated {formatTimestamp(currentResult.updatedAt, timeFormat)}
@@ -632,13 +665,11 @@ function LiveDeparturesCard({
           )}
         </>
       )}
-      {/* <Text style={styles.source}>Transit data by TransLink</Text> */}
     </View>
   );
 }
-// weather card ui
 
-// Display current city weather using the existing unit preferences.
+// weather card using the user's units
 function WeatherCard({
   locationName,
   subtitle,
@@ -651,18 +682,18 @@ function WeatherCard({
   tint,
   refresh,
 }) {
-  const { palette, styles } = useThemedStyles(createStyles);
+  const palette = useAppTheme();
+  const styles = createStyles(palette);
   const [weatherIconOffset] = useState(() => new Animated.Value(0));
   const hasShownWeatherIcon = useRef(false);
   const showWeather = Boolean(weather && !weatherLoading && !weatherError);
-  const weatherDisplay = getWeatherDisplay(weather?.weather_code);
-
-// weather icon with animation
+  const weatherDisplay = getWeatherDisplay(
+    weather ? weather.weather_code : null,
+  );
 
   useFocusEffect(
     useCallback(() => {
-      // Only animate the first time
-      // weather information appears.
+      // only animate the first time weather shows up
       if (palette.powerSaving || !showWeather || hasShownWeatherIcon.current) {
         return;
       }
@@ -671,7 +702,7 @@ function WeatherCard({
 
       let active = true;
 
-      // Animate the weather icon three times.
+      // bounce the icon three times
       const animation = Animated.loop(
         Animated.sequence([
           Animated.timing(weatherIconOffset, {
@@ -691,7 +722,7 @@ function WeatherCard({
         },
       );
 
-      // Respect the user's accessibility settings.
+      // skip if reduce motion is turned on
       AccessibilityInfo.isReduceMotionEnabled()
         .then((reduceMotion) => {
           if (active && !reduceMotion) {
@@ -700,7 +731,7 @@ function WeatherCard({
         })
         .catch(() => {});
 
-      // Stop the animation when leaving Home.
+      // stop the animation when leaving the screen
       return () => {
         active = false;
 
@@ -710,6 +741,88 @@ function WeatherCard({
       };
     }, [showWeather, weatherIconOffset, palette.powerSaving]),
   );
+
+  // pick what to show in the weather card
+  let weatherContent;
+  if (weatherLoading) {
+    weatherContent = (
+      <ActivityIndicator color={accent} style={styles.weatherLoading} />
+    );
+  } else if (weatherError) {
+    weatherContent = (
+      <View style={styles.weatherLoading}>
+        <Text style={styles.errorText}>{weatherError}</Text>
+
+        <Pressable
+          accessibilityRole="button"
+          onPress={refresh}
+          style={styles.retryButton}
+        >
+          <Text style={[styles.linkText, { color: dark }]}>Try again</Text>
+        </Pressable>
+      </View>
+    );
+  } else if (weather) {
+    // umbrella icon for rain, info icon for everything else
+    let tipIcon = "information-circle-outline";
+    if (weatherDisplay.icon === "rainy-outline") {
+      tipIcon = "umbrella-outline";
+    }
+
+    weatherContent = (
+      <>
+        {/* temperature and measurements */}
+        <View style={styles.weatherSummary}>
+          <View style={styles.weatherMain}>
+            <Animated.View
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              style={{ transform: [{ translateY: weatherIconOffset }] }}
+            >
+              <Ionicons name={weatherDisplay.icon} size={36} color={accent} />
+            </Animated.View>
+            <View style={styles.weatherDetails}>
+              <Text style={styles.temperature}>
+                {formatTemperature(
+                  weather.temperature_2m,
+                  preferences.tempUnit,
+                )}
+              </Text>
+              <Text style={styles.condition}>{weatherDisplay.label}</Text>
+            </View>
+          </View>
+          <View style={styles.metricsColumn}>
+            <WeatherMetric
+              label="Feels like"
+              value={formatTemperature(
+                weather.apparent_temperature,
+                preferences.tempUnit,
+              )}
+              icon="thermometer-outline"
+              accent={accent}
+            />
+            <WeatherMetric
+              label="Wind"
+              value={formatWind(weather.wind_speed_10m, preferences.windUnit)}
+              icon="speedometer-outline"
+              accent={accent}
+            />
+          </View>
+        </View>
+
+        {/* travel tip */}
+        <View style={[styles.weatherTip, { backgroundColor: tint }]}>
+          <Ionicons name={tipIcon} size={16} color={dark} />
+
+          <Text style={styles.tipText}>{weatherAdvice(weather)}</Text>
+        </View>
+      </>
+    );
+  } else {
+    weatherContent = (
+      <Text style={styles.emptyText}>Weather is unavailable.</Text>
+    );
+  }
 
   return (
     <View style={styles.card}>
@@ -726,101 +839,15 @@ function WeatherCard({
           </View>
         )}
       </View>
-      {/* Retain useful fallback notices when automatic location is unavailable. */}
+      {/* message when we used a fallback city */}
       {!!subtitle && <Text style={styles.smallText}>{subtitle}</Text>}
 
-      {weatherLoading ? (
-        /* Weather loading state */
-
-        <ActivityIndicator color={accent} style={styles.weatherLoading} />
-      ) : weatherError ? (
-        /* Weather error state */
-
-        <View style={styles.weatherLoading}>
-          <Text style={styles.errorText}>{weatherError}</Text>
-
-          <Pressable
-            accessibilityRole="button"
-            onPress={refresh}
-            style={styles.retryButton}
-          >
-            <Text style={[styles.linkText, { color: dark }]}>Try again</Text>
-          </Pressable>
-        </View>
-      ) : weather ? (
-        /* Display retrieved weather information */
-
-        <>
-          {/* Temperature and measurements share one flexible row. */}
-          <View style={styles.weatherSummary}>
-            <View style={styles.weatherMain}>
-              <Animated.View
-                accessibilityElementsHidden
-                importantForAccessibility="no-hide-descendants"
-                style={{ transform: [{ translateY: weatherIconOffset }] }}
-              >
-                <Ionicons name={weatherDisplay.icon} size={36} color={accent} />
-              </Animated.View>
-              <View style={styles.weatherDetails}>
-                <Text style={styles.temperature}>
-                  {formatTemperature(
-                    weather.temperature_2m,
-                    preferences.tempUnit,
-                  )}
-                </Text>
-                <Text style={styles.condition}>{weatherDisplay.label}</Text>
-              </View>
-            </View>
-            <View style={styles.metricsColumn}>
-              <WeatherMetric
-                label="Feels like"
-                value={formatTemperature(
-                  weather.apparent_temperature,
-                  preferences.tempUnit,
-                )}
-                icon="thermometer-outline"
-                accent={accent}
-              />
-              <WeatherMetric
-                label="Wind"
-                value={formatWind(weather.wind_speed_10m, preferences.windUnit)}
-                icon="speedometer-outline"
-                accent={accent}
-              />
-            </View>
-          </View>
-
-          {/* =================================
-              WEATHER-BASED TRAVEL TIP
-          ================================= */}
-
-          <View style={[styles.weatherTip, { backgroundColor: tint }]}>
-            <Ionicons
-              name={
-                weatherDisplay.icon === "rainy-outline"
-                  ? "umbrella-outline"
-                  : "information-circle-outline"
-              }
-              size={16}
-              color={dark}
-            />
-
-            <Text style={styles.tipText}>{weatherAdvice(weather)}</Text>
-          </View>
-        </>
-      ) : (
-        /* Weather unavailable */
-
-        <Text style={styles.emptyText}>Weather is unavailable.</Text>
-      )}
-
-      {/* <Text style={styles.source}>Weather by Open-Meteo</Text> */}
+      {weatherContent}
     </View>
   );
 }
 
-// current cities weather
-
+// load the weather for the current city
 function CurrentWeatherCard({
   preferences,
   refreshNumber,
@@ -830,7 +857,7 @@ function CurrentWeatherCard({
   tint,
 }) {
   const preferredCity = preferences.city;
-  const requestKey = JSON.stringify([preferredCity, refreshNumber]);
+  const requestKey = preferredCity + "|" + refreshNumber;
   const [result, setResult] = useState(null);
 
   useFocusEffect(
@@ -893,22 +920,44 @@ function CurrentWeatherCard({
     }, [preferredCity, requestKey]),
   );
 
-  // Do not display the previous city's weather while a new city is loading.
-  const current = result?.key === requestKey ? result : null;
+  // don't show the old city's weather while loading
+  let current = null;
+  if (result && result.key === requestKey) {
+    current = result;
+  }
+
+  const isLoading = !current || current.status === "loading";
+
+  let locationName = "";
+  if (current && current.city) {
+    locationName = current.city.name;
+  } else if (preferredCity !== "Auto") {
+    locationName = preferredCity;
+  }
+
+  let subtitle = "";
+  if (current && current.description !== undefined) {
+    subtitle = current.description;
+  } else if (preferredCity === "Auto" && isLoading) {
+    subtitle = "Finding nearest city…";
+  }
+
+  let weather = null;
+  let weatherError = "";
+  if (current) {
+    weather = current.data;
+    if (current.error) {
+      weatherError = current.error;
+    }
+  }
+
   return (
     <WeatherCard
-      locationName={
-        current?.city?.name || (preferredCity === "Auto" ? "" : preferredCity)
-      }
-      subtitle={
-        current?.description ??
-        (preferredCity === "Auto" && (!current || current.status === "loading")
-          ? "Finding nearest city…"
-          : "")
-      }
-      weather={current?.data}
-      weatherLoading={!current || current.status === "loading"}
-      weatherError={current?.error || ""}
+      locationName={locationName}
+      subtitle={subtitle}
+      weather={weather}
+      weatherLoading={isLoading}
+      weatherError={weatherError}
       preferences={preferences}
       accent={accent}
       dark={dark}
@@ -919,39 +968,38 @@ function CurrentWeatherCard({
 }
 
 // home screen
-
 export default function HomeScreen({
   navigation,
-  color,
   preferences = defaultPreferences,
 }) {
-  const { palette, styles } = useThemedStyles(createStyles);
+  const palette = useAppTheme();
+  const styles = createStyles(palette);
   const insets = useSafeAreaInsets();
   const user = firebase_auth.currentUser;
 
-  const uid = user?.uid;
+  let uid = null;
+  let firstName = "there";
+  if (user) {
+    uid = user.uid;
+    if (user.displayName) {
+      firstName = user.displayName.trim().split(" ")[0] || "there";
+    }
+  }
 
-  const firstName = user?.displayName?.trim().split(" ")[0] || "there";
-
-// state management
-
-  // Firestore commute state
+  // saved commutes from firestore
   const [commutes, setCommutes] = useState([]);
 
   const [loading, setLoading] = useState(true);
 
   const [error, setError] = useState("");
 
-  // Current date and time
+  // current date and time
   const [now, setNow] = useState(new Date());
 
-  // Used to trigger a manual refresh.
+  // changes when the user presses refresh
   const [refreshNumber, setRefreshNumber] = useState(0);
 
-// commutes from firestore
-
-  // Reload commute information whenever Home
-  // becomes active or the refresh button is pressed.
+  // reload commutes when the screen opens or on refresh
   useFocusEffect(
     useCallback(() => {
       let active = true;
@@ -962,7 +1010,7 @@ export default function HomeScreen({
         setLoading(true);
         setError("");
 
-        // Check whether the user is authenticated.
+        // make sure the user is signed in
         if (!uid) {
           if (active) {
             setError("Please sign in to view your commutes.");
@@ -975,14 +1023,12 @@ export default function HomeScreen({
         }
 
         try {
-          // Retrieve the authenticated user's
-          // saved commute documents.
+          // get the user's saved commutes
           const snapshot = await getDocs(
             collection(db, "users", uid, "commutes"),
           );
 
-          // Convert the Firestore documents
-          // into a JavaScript array.
+          // turn the documents into an array
           const list = snapshot.docs.map((item) => ({
             id: item.id,
             ...item.data(),
@@ -1004,13 +1050,13 @@ export default function HomeScreen({
         }
       }
 
-      // Retrieve commute data. Current city weather loads independently.
+      // weather loads separately
       loadCommutes();
 
-      // Update the current time every minute.
+      // update the time every minute
       const timer = setInterval(() => setNow(new Date()), 60000);
 
-      // Cleanup when leaving the Home screen.
+      // clean up when leaving the screen
       return () => {
         active = false;
         clearInterval(timer);
@@ -1018,54 +1064,169 @@ export default function HomeScreen({
     }, [uid, refreshNumber]),
   );
 
-// calculate next departure
+  // add the next departure time to each commute
+  const upcoming = [];
+  for (let i = 0; i < commutes.length; i++) {
+    const nextDeparture = getNextDeparture(commutes[i], now);
 
-  // Calculate the next departure for every saved commute.
-  const upcoming = useMemo(() => {
-    return (
-      commutes
+    // skip commutes without a valid departure
+    if (nextDeparture !== null) {
+      upcoming.push({ ...commutes[i], nextDeparture: nextDeparture });
+    }
+  }
 
-        // Add the calculated next departure.
-        .map((commute) => ({
-          ...commute,
+  // sort from earliest to latest
+  upcoming.sort((a, b) => a.nextDeparture - b.nextDeparture);
 
-          nextDeparture: getNextDeparture(commute, now),
-        }))
-
-        // Remove commutes without a valid departure.
-        .filter((commute) => commute.nextDeparture !== null)
-
-        // Sort from earliest to latest.
-        .sort((a, b) => a.nextDeparture - b.nextDeparture)
-    );
-  }, [commutes, now]);
-
-  // The first item is the next planned commute.
+  // the first one is the next commute
   const next = upcoming[0];
 
-// greeting based on time of day
-
+  // greeting based on the time of day
   const hour = now.getHours();
 
-  const greeting =
-    hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  let greeting = "Good evening";
+  if (hour < 12) {
+    greeting = "Good morning";
+  } else if (hour < 17) {
+    greeting = "Good afternoon";
+  }
 
-  const { accent, dark, tint } = palette;
+  const accent = palette.accent;
+  const dark = palette.dark;
+  const tint = palette.tint;
 
-  // Exclude the first commute because
-  // it already has its own card.
+  // skip the first one since it has its own card
   const moreCommutes = upcoming.slice(1, 4);
 
-  // Refresh both Firestore and weather information.
+  // reload commutes, weather and buses
   function refresh() {
     setRefreshNumber((value) => value + 1);
   }
 
-// ui
+  // pick what to show in the next commute card
+  let heroContent;
+  if (loading) {
+    heroContent = (
+      <ActivityIndicator
+        color={palette.heroText}
+        style={styles.heroLoading}
+      />
+    );
+  } else if (error) {
+    heroContent = (
+      <View style={styles.heroBody}>
+        <Text style={styles.heroMessage}>
+          Couldn't load your commutes.
+        </Text>
+
+        <Pressable
+          accessibilityRole="button"
+          onPress={refresh}
+          style={styles.heroLink}
+        >
+          <Text style={styles.heroLinkText}>Try again</Text>
+
+          <Ionicons
+            name="refresh-outline"
+            size={17}
+            color={palette.heroText}
+          />
+        </Pressable>
+      </View>
+    );
+  } else if (next) {
+    heroContent = (
+      <View style={styles.heroSummary}>
+        <Text style={styles.heroTime}>
+          {formatTime(next.time, preferences.timeFormat)}
+        </Text>
+        <View style={styles.heroDetails}>
+          <Text style={styles.heroName}>{next.name}</Text>
+          <Text style={styles.heroRouteText}>
+            {next.origin} → {next.destination}
+          </Text>
+        </View>
+      </View>
+    );
+  } else {
+    heroContent = (
+      <View style={styles.heroBody}>
+        <Text style={styles.heroMessage}>Ready for your next trip?</Text>
+
+        <Text style={styles.heroRouteText}>
+          Add a regular commute to start planning your day.
+        </Text>
+
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => navigation.navigate("Schedule")}
+          style={styles.heroLink}
+        >
+          <Text style={styles.heroLinkText}>Add a commute</Text>
+
+          <Ionicons
+            name="arrow-forward-outline"
+            size={19}
+            color={palette.heroText}
+          />
+        </Pressable>
+      </View>
+    );
+  }
+
+  // pick what to show in the upcoming list
+  let emptyMessage = "Your regular commutes will appear here.";
+  if (next) {
+    emptyMessage = "No other upcoming commutes.";
+  }
+
+  let listContent;
+  if (loading) {
+    listContent = (
+      <ActivityIndicator color={accent} style={styles.listLoading} />
+    );
+  } else if (error) {
+    listContent = (
+      <Text style={styles.emptyText}>
+        Saved commutes are unavailable.
+      </Text>
+    );
+  } else if (moreCommutes.length === 0) {
+    listContent = (
+      <Text style={styles.emptyText}>{emptyMessage}</Text>
+    );
+  } else {
+    listContent = moreCommutes.map((commute, index) => (
+      <View
+        key={commute.id}
+        style={[styles.commuteRow, index > 0 && styles.commuteDivider]}
+      >
+        <View style={[styles.commuteIcon, { backgroundColor: tint }]}>
+          <Ionicons name="calendar-outline" size={21} color={accent} />
+        </View>
+
+        <View style={styles.commuteDetails}>
+          <Text style={styles.commuteName}>{commute.name}</Text>
+
+          <Text style={styles.routeText}>
+            {commute.origin} → {commute.destination}
+          </Text>
+
+          <Text style={styles.smallText}>
+            {dateLabel(commute.nextDeparture, now)}
+          </Text>
+        </View>
+
+        <Text style={[styles.commuteTime, { color: dark }]}>
+          {formatTime(commute.time, preferences.timeFormat)}
+        </Text>
+      </View>
+    ));
+  }
 
   return (
     <ScrollView style={styles.screen}>
-      {/* Compact header, respecting the device's status bar and notch. */}
+      {/* header, padded below the status bar */}
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
         <View style={styles.greeting}>
           <Text style={[styles.title, { color: accent }]}>
@@ -1095,12 +1256,9 @@ export default function HomeScreen({
         </Pressable>
       </View>
 
-      {/* MAIN DASHBOARD CONTENT */}
+      {/* main content */}
       <View style={styles.dashboard}>
-        {/* =====================================
-            NEXT PLANNED COMMUTE
-        ===================================== */}
-
+        {/* next planned commute */}
         <View style={[styles.heroCard, { backgroundColor: palette.hero }]}>
           <View style={styles.heroHeader}>
             <View style={styles.heroLabelRow}>
@@ -1126,79 +1284,10 @@ export default function HomeScreen({
             )}
           </View>
 
-          {loading ? (
-            /* Loading commute information */
-
-            <ActivityIndicator
-              color={palette.heroText}
-              style={styles.heroLoading}
-            />
-          ) : error ? (
-            /* Commute loading error */
-
-            <View style={styles.heroBody}>
-              <Text style={styles.heroMessage}>
-                Couldn't load your commutes.
-              </Text>
-
-              <Pressable
-                accessibilityRole="button"
-                onPress={refresh}
-                style={styles.heroLink}
-              >
-                <Text style={styles.heroLinkText}>Try again</Text>
-
-                <Ionicons
-                  name="refresh-outline"
-                  size={17}
-                  color={palette.heroText}
-                />
-              </Pressable>
-            </View>
-          ) : next ? (
-            /* Display the next planned commute */
-
-            <View style={styles.heroSummary}>
-              <Text style={styles.heroTime}>
-                {formatTime(next.time, preferences.timeFormat)}
-              </Text>
-              <View style={styles.heroDetails}>
-                <Text style={styles.heroName}>{next.name}</Text>
-                <Text style={styles.heroRouteText}>
-                  {next.origin} → {next.destination}
-                </Text>
-              </View>
-            </View>
-          ) : (
-            /* No saved commutes */
-
-            <View style={styles.heroBody}>
-              <Text style={styles.heroMessage}>Ready for your next trip?</Text>
-
-              <Text style={styles.heroRouteText}>
-                Add a regular commute to start planning your day.
-              </Text>
-
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => navigation.navigate("Schedule")}
-                style={styles.heroLink}
-              >
-                <Text style={styles.heroLinkText}>Add a commute</Text>
-
-                <Ionicons
-                  name="arrow-forward-outline"
-                  size={19}
-                  color={palette.heroText}
-                />
-              </Pressable>
-            </View>
-          )}
+          {heroContent}
         </View>
 
-        {/* =====================================
-            LIVE TRANSIT FOR THE NEXT COMMUTE
-        ===================================== */}
+        {/* live buses for the next commute */}
         {!loading && !error && next && (
           <LiveDeparturesCard
             key={uid + ":" + next.id}
@@ -1213,9 +1302,7 @@ export default function HomeScreen({
           />
         )}
 
-        {/* =====================================
-            CURRENT WEATHER CARD
-        ===================================== */}
+        {/* current weather */}
         <CurrentWeatherCard
           preferences={preferences}
           refreshNumber={refreshNumber}
@@ -1225,53 +1312,7 @@ export default function HomeScreen({
           tint={tint}
         />
 
-        {/* Map and Schedule remain accessible through the bottom tabs. */}
-        {/* =====================================
-            QUICK NAVIGATION SHORTCUTS
-        ===================================== */}
-
-        {/* <View style={styles.quickActions}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Nearby stops"
-            onPress={() => navigation.navigate("Map")}
-            style={({ pressed }) => [
-              styles.quickAction,
-              pressed && styles.pressed,
-            ]}
-          >
-            <View style={[styles.quickIcon, { backgroundColor: tint }]}>
-              <Ionicons name="map-outline" size={21} color={accent} />
-            </View>
-
-            <Text style={styles.quickTitle}>Nearby stops</Text>
-
-            <Ionicons name="chevron-forward" size={15} color={palette.muted} />
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="My schedule"
-            onPress={() => navigation.navigate("Schedule")}
-            style={({ pressed }) => [
-              styles.quickAction,
-              pressed && styles.pressed,
-            ]}
-          >
-            <View style={[styles.quickIcon, { backgroundColor: tint }]}>
-              <Ionicons name="calendar-outline" size={21} color={accent} />
-            </View>
-
-            <Text style={styles.quickTitle}>My schedule</Text>
-
-            <Ionicons name="chevron-forward" size={15} color={palette.muted} />
-          </Pressable>
-        </View> */}
-
-        {/* =====================================
-            UPCOMING COMMUTES SECTION HEADER
-        ===================================== */}
-
+        {/* upcoming commutes header */}
         <View style={styles.sectionHeader}>
           <View style={styles.sectionHeading}>
             <Text accessibilityRole="header" style={styles.sectionTitle}>
@@ -1297,67 +1338,14 @@ export default function HomeScreen({
           </Pressable>
         </View>
 
-        {/* =====================================
-            UPCOMING COMMUTES LIST
-        ===================================== */}
-
-        <View style={styles.listCard}>
-          {loading ? (
-            /* Loading state */
-
-            <ActivityIndicator color={accent} style={styles.listLoading} />
-          ) : error ? (
-            /* Error state */
-
-            <Text style={styles.emptyText}>
-              Saved commutes are unavailable.
-            </Text>
-          ) : moreCommutes.length === 0 ? (
-            /* Empty state */
-
-            <Text style={styles.emptyText}>
-              {next
-                ? "No other upcoming commutes."
-                : "Your regular commutes will appear here."}
-            </Text>
-          ) : (
-            /* Display the additional commutes */
-
-            moreCommutes.map((commute, index) => (
-              <View
-                key={commute.id}
-                style={[styles.commuteRow, index > 0 && styles.commuteDivider]}
-              >
-                <View style={[styles.commuteIcon, { backgroundColor: tint }]}>
-                  <Ionicons name="calendar-outline" size={21} color={accent} />
-                </View>
-
-                <View style={styles.commuteDetails}>
-                  <Text style={styles.commuteName}>{commute.name}</Text>
-
-                  <Text style={styles.routeText}>
-                    {commute.origin} → {commute.destination}
-                  </Text>
-
-                  <Text style={styles.smallText}>
-                    {dateLabel(commute.nextDeparture, now)}
-                  </Text>
-                </View>
-
-                <Text style={[styles.commuteTime, { color: dark }]}>
-                  {formatTime(commute.time, preferences.timeFormat)}
-                </Text>
-              </View>
-            ))
-          )}
-        </View>
+        {/* upcoming commutes list */}
+        <View style={styles.listCard}>{listContent}</View>
       </View>
     </ScrollView>
   );
 }
 
-//styles
-
+// styles use the theme colors
 function createStyles(palette) {
   return StyleSheet.create({
     screen: {
@@ -1395,7 +1383,6 @@ function createStyles(palette) {
     pressed: {
       opacity: 0.68,
     },
-
 
     dashboard: {
       paddingHorizontal: 16,
@@ -1511,7 +1498,6 @@ function createStyles(palette) {
       textDecorationLine: "underline",
     },
 
-
     card: {
       backgroundColor: palette.surface,
       borderRadius: 18,
@@ -1623,7 +1609,6 @@ function createStyles(palette) {
       paddingHorizontal: 4,
     },
 
-
     weatherHeader: {
       flexDirection: "row",
       flexWrap: "wrap",
@@ -1645,7 +1630,7 @@ function createStyles(palette) {
       flexShrink: 1,
     },
 
-    // Wrap instead of clipping on smaller screens.
+    // wrap on small screens instead of cutting off
     weatherSummary: {
       flexDirection: "row",
       flexWrap: "wrap",
@@ -1726,12 +1711,6 @@ function createStyles(palette) {
       fontSize: 13,
     },
 
-    source: {
-      color: palette.muted,
-      fontSize: 11,
-      marginTop: 5,
-    },
-
     viewAll: {
       flexDirection: "row",
       alignItems: "center",
@@ -1805,44 +1784,6 @@ function createStyles(palette) {
       fontWeight: "700",
       fontVariant: ["tabular-nums"],
     },
-
-    // QUICK NAVIGATION SHORTCUTS
-    quickActions: {
-      flexDirection: "row",
-      flexWrap: "wrap",
-      gap: 10,
-    },
-
-    quickAction: {
-      flexGrow: 1,
-      flexShrink: 1,
-      flexBasis: 140,
-      backgroundColor: palette.surface,
-      borderRadius: 16,
-      padding: 12,
-      minHeight: 60,
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 8,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: palette.border,
-    },
-
-    quickIcon: {
-      width: 34,
-      height: 34,
-      borderRadius: 10,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-
-    quickTitle: {
-      flex: 1,
-      fontSize: 13,
-      fontWeight: "700",
-      color: palette.text,
-    },
-
 
     emptyText: {
       color: palette.muted,

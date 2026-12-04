@@ -1,22 +1,19 @@
 import * as Location from "expo-location";
 import * as Battery from "expo-battery";
 import { useIsFocused } from "@react-navigation/native";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {ActivityIndicator, Alert, AppState, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,} from "react-native";
 import MapView, { Marker } from "react-native-maps";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { firebase_auth } from "../firebaseConfig";
-import { useThemedStyles } from "../theme";
+import { useAppTheme } from "../theme";
 import { defaultPreferences, formatTimestamp } from "../units";
 import { routeNames } from "../translinkRoutes";
 import { fetchTranslinkFeed, getUpcomingArrivals } from "../translinkRealtime";
 import { getNearbyTranslinkStops, getTranslinkStop } from "../translinkStops";
 import { useSavedStops, saveFavourite, removeFavourite } from "../savedStops";
 
-// theme colors and helper
-
-// Default map area when the user's GPS is unavailable.
-// This is a map centre, not the user's actual location.
+// default map area if gps is unavailable
 const defaultRegion = {
   latitude: 49.2827,
   longitude: -123.1207,
@@ -24,6 +21,7 @@ const defaultRegion = {
   longitudeDelta: 0.04,
 };
 
+// check that the coordinates are valid
 function validCoordinates(lat, lng) {
   return (
     Number.isFinite(lat) &&
@@ -33,9 +31,10 @@ function validCoordinates(lat, lng) {
   );
 }
 
+// check if two stops are the same one
 function isSameStop(first, second) {
   if (!first || !second) return false;
-  // Public stop numbers remain the main identifier when refreshing GTFS data.
+  // compare stop numbers first
   if (first.ref && second.ref) return String(first.ref) === String(second.ref);
   if (first.stopId && second.stopId) return first.stopId === second.stopId;
   return (
@@ -45,68 +44,40 @@ function isSameStop(first, second) {
   );
 }
 
-//transit polling
+// don't use a feed older than 5 minutes
+function isFeedOld(feed) {
+  if (!feed.header) return false;
+  const timestamp = Number(feed.header.timestamp);
+  return (
+    Number.isFinite(timestamp) &&
+    timestamp > 0 &&
+    Date.now() - timestamp * 1000 > 300000
+  );
+}
 
-// Wait until a request finishes before starting the next one.
-// This avoids overlapping downloads, and stops polling when the tab is inactive.
-function useTransitPolling(enabled, endpoint, interval, onFeed, onError) {
-  useEffect(() => {
-    if (!enabled) return;
-
-    let active = true;
-    let timer;
-    let timeout;
-    let controller;
-
-    async function refresh() {
-      controller = new AbortController();
-      // Prevent a stalled connection from blocking all future refreshes.
-      timeout = setTimeout(() => controller.abort(), 15000);
-
-      try {
-        const feed = await fetchTranslinkFeed(endpoint, controller.signal);
-        if (!active) return;
-        if (controller.signal.aborted) throw new Error("Request timed out.");
-
-        // A successful response may still contain an outdated feed.
-        const timestamp = Number(feed.header?.timestamp);
-        if (
-          Number.isFinite(timestamp) &&
-          timestamp > 0 &&
-          Date.now() - timestamp * 1000 > 300000
-        ) {
-          throw new Error("TransLink feed is out of date.");
-        }
-
-        onFeed(feed);
-      } catch (error) {
-        if (active) onError(error);
-      } finally {
-        clearTimeout(timeout);
-        if (active) timer = setTimeout(refresh, interval);
-      }
-    }
-
-    refresh();
-
-    return () => {
-      active = false;
-      controller?.abort();
-      clearTimeout(timer);
-      clearTimeout(timeout);
-    };
-  }, [enabled, endpoint, interval, onFeed, onError]);
+// name to show for a saved stop
+function getSavedName(fav) {
+  if (fav.customName) {
+    return fav.customName;
+  }
+  if (fav.name) {
+    return fav.name;
+  }
+  return "Saved stop";
 }
 
 // map screen
-
-export default function MapScreen({ color, preferences = defaultPreferences }) {
-  const { palette, styles } = useThemedStyles(createStyles);
-  const uid = firebase_auth.currentUser?.uid;
-  const { accent, dark, tint } = palette;
+export default function MapScreen({ preferences = defaultPreferences }) {
+  const palette = useAppTheme();
+  const styles = createStyles(palette);
+  const user = firebase_auth.currentUser;
+  const uid = user ? user.uid : null;
+  const accent = palette.accent;
+  const dark = palette.dark;
+  const tint = palette.tint;
   const isFocused = useIsFocused();
 
-  // Map and native device state
+  // map and location
   const [currentLocation, setCurrentLocation] = useState(null);
   const [stops, setStops] = useState([]);
   const [selectedStop, setSelectedStop] = useState(null);
@@ -115,9 +86,9 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
   const [locationError, setLocationError] = useState("");
   const locatingRef = useRef(false);
   const locationMounted = useRef(false);
-  const [appState, setAppState] = useState(AppState.currentState ?? "active");
+  const [appState, setAppState] = useState(AppState.currentState || "active");
 
-  // Live transit state
+  // live bus data
   const [buses, setBuses] = useState([]);
   const [busError, setBusError] = useState(false);
   const [arrivalResult, setArrivalResult] = useState(null);
@@ -127,20 +98,30 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
   const conservePower = palette.powerSaving || isBatteryLow;
   const activeScreen = isFocused && appState === "active";
 
-  // Personal favourites shared with ScheduleScreen.
+  // saved stops, also used by the schedule screen
   const savedStops = useSavedStops(uid);
   const favourites = savedStops.items;
   const savedFavourite = favourites.find((fav) =>
     isSameStop(fav, selectedStop),
   );
 
-  // Use the official GTFS ID, not the public stop number, for live arrivals.
-  const officialSelected = getTranslinkStop(selectedStop?.ref);
-  const stopId = officialSelected?.stopId;
-  const currentArrivals =
-    arrivalResult?.stopId === stopId ? arrivalResult : null;
+  // live arrivals need the stop id, not the stop number
+  let officialSelected = null;
+  if (selectedStop) {
+    officialSelected = getTranslinkStop(selectedStop.ref);
+  }
 
-  // Save/edit modal state
+  let stopId = null;
+  if (officialSelected) {
+    stopId = officialSelected.stopId;
+  }
+
+  let currentArrivals = null;
+  if (arrivalResult && arrivalResult.stopId === stopId) {
+    currentArrivals = arrivalResult;
+  }
+
+  // save and edit form
   const [formStop, setFormStop] = useState(null);
   const [editingId, setEditingId] = useState(null);
   const [customName, setCustomName] = useState("");
@@ -150,9 +131,8 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
   const writeLock = useRef(false);
   const busy = saving || deletingId !== null;
 
-// native gps and nearby stops
-
-  const updateLocation = useCallback(async () => {
+  // get the location and nearby stops
+  async function updateLocation() {
     if (locatingRef.current) return;
     locatingRef.current = true;
     setLocating(true);
@@ -175,7 +155,8 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
       const location = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
-      const { latitude, longitude } = location.coords;
+      const latitude = location.coords.latitude;
+      const longitude = location.coords.longitude;
       if (!validCoordinates(latitude, longitude))
         throw new Error("Invalid coordinates.");
       if (!locationMounted.current) return;
@@ -201,7 +182,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
       locatingRef.current = false;
       if (locationMounted.current) setLocating(false);
     }
-  }, []);
+  }
 
   useEffect(() => {
     locationMounted.current = true;
@@ -209,10 +190,9 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
     return () => {
       locationMounted.current = false;
     };
-  }, [updateLocation]);
+  }, []);
 
-// battery and app state
-
+  // watch the battery level and app state
   useEffect(() => {
     let active = true;
     function updateBattery(level) {
@@ -234,7 +214,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
     };
   }, []);
 
-  // Update the countdown independently of network requests.
+  // update the countdown every 15 seconds
   useEffect(() => {
     if (!activeScreen || !stopId) return;
     setClock(Date.now());
@@ -242,100 +222,159 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
     return () => clearInterval(timer);
   }, [activeScreen, stopId]);
 
-// live vehicle positions
-
-  const lat = currentLocation?.coords.latitude;
-  const lng = currentLocation?.coords.longitude;
-
-  const readBuses = useCallback(
-    (feed) => {
-      const list = [];
-      for (const entity of feed.entity ?? []) {
-        const position = entity.vehicle?.position;
-        if (
-          entity.isDeleted ||
-          !position ||
-          !validCoordinates(position.latitude, position.longitude)
-        )
-          continue;
-
-        // Keep the original nearby-vehicle area around the GPS location.
-        if (
-          Math.abs(position.latitude - lat) < 0.01 &&
-          Math.abs(position.longitude - lng) < 0.015
-        ) {
-          const routeId = entity.vehicle.trip?.routeId;
-          list.push({
-            id: entity.id,
-            label: entity.vehicle.vehicle?.label || entity.id,
-            route: routeNames[routeId] || routeId || "Bus",
-            lat: position.latitude,
-            lng: position.longitude,
-          });
-        }
-      }
-      setBuses(list);
-      setBusError(false);
-    },
-    [lat, lng],
-  );
-
-  const handleBusError = useCallback((error) => {
-    console.log("Vehicle positions failed:", error.message);
-    setBuses([]);
-    setBusError(true);
-  }, []);
+  // load live bus positions
+  const lat = currentLocation ? currentLocation.coords.latitude : null;
+  const lng = currentLocation ? currentLocation.coords.longitude : null;
 
   useEffect(() => {
     setBuses([]);
     setBusError(false);
   }, [lat, lng, activeScreen]);
 
-  useTransitPolling(
-    activeScreen && validCoordinates(lat, lng),
-    "gtfsposition",
-    conservePower ? 30000 : 10000,
-    readBuses,
-    handleBusError,
-  );
+  useEffect(() => {
+    if (!activeScreen || !validCoordinates(lat, lng)) return;
 
-  // live arrivals
+    let active = true;
+    let timer;
+    let timeout;
+    let controller;
 
-  const readArrivals = useCallback(
-    (feed) => {
-      const now = Date.now();
-      setClock(now);
-      setArrivalResult({
-        stopId,
-        now,
-        arrivals: getUpcomingArrivals(feed, stopId, now),
-      });
-    },
-    [stopId],
-  );
+    async function loadBuses() {
+      controller = new AbortController();
+      // give up after 15 seconds
+      timeout = setTimeout(() => controller.abort(), 15000);
 
-  const handleArrivalError = useCallback(
-    (error) => {
-      console.log("Live arrivals failed:", error.message);
-      setArrivalResult({ stopId, error: true });
-    },
-    [stopId],
-  );
+      try {
+        const feed = await fetchTranslinkFeed("gtfsposition", controller.signal);
+        if (!active) return;
+        if (controller.signal.aborted) throw new Error("Request timed out.");
+        if (isFeedOld(feed)) throw new Error("TransLink feed is out of date.");
 
+        const list = [];
+        const entities = feed.entity || [];
+        for (let i = 0; i < entities.length; i++) {
+          const entity = entities[i];
+          if (entity.isDeleted || !entity.vehicle || !entity.vehicle.position) {
+            continue;
+          }
+
+          const position = entity.vehicle.position;
+          if (!validCoordinates(position.latitude, position.longitude)) {
+            continue;
+          }
+
+          // only keep buses near the user
+          if (
+            Math.abs(position.latitude - lat) < 0.01 &&
+            Math.abs(position.longitude - lng) < 0.015
+          ) {
+            let routeId = "";
+            if (entity.vehicle.trip) {
+              routeId = entity.vehicle.trip.routeId;
+            }
+
+            let label = entity.id;
+            if (entity.vehicle.vehicle && entity.vehicle.vehicle.label) {
+              label = entity.vehicle.vehicle.label;
+            }
+
+            list.push({
+              id: entity.id,
+              label: label,
+              route: routeNames[routeId] || routeId || "Bus",
+              lat: position.latitude,
+              lng: position.longitude,
+            });
+          }
+        }
+        setBuses(list);
+        setBusError(false);
+      } catch (error) {
+        if (active) {
+          console.log("Vehicle positions failed:", error.message);
+          setBuses([]);
+          setBusError(true);
+        }
+      } finally {
+        clearTimeout(timeout);
+        // wait for this one to finish before loading again
+        if (active) {
+          timer = setTimeout(loadBuses, conservePower ? 30000 : 10000);
+        }
+      }
+    }
+
+    loadBuses();
+
+    // stop loading when leaving the screen
+    return () => {
+      active = false;
+      if (controller) controller.abort();
+      clearTimeout(timer);
+      clearTimeout(timeout);
+    };
+  }, [activeScreen, lat, lng, conservePower]);
+
+  // load live arrivals for the selected stop
   useEffect(() => {
     setArrivalResult(null);
   }, [stopId, activeScreen]);
 
-  useTransitPolling(
-    activeScreen && !!stopId,
-    "gtfsrealtime",
-    conservePower ? 60000 : 30000,
-    readArrivals,
-    handleArrivalError,
-  );
+  useEffect(() => {
+    if (!activeScreen || !stopId) return;
 
-// saved stops
+    let active = true;
+    let timer;
+    let timeout;
+    let controller;
 
+    async function loadArrivals() {
+      controller = new AbortController();
+      // give up after 15 seconds
+      timeout = setTimeout(() => controller.abort(), 15000);
+
+      try {
+        const feed = await fetchTranslinkFeed(
+          "gtfsrealtime",
+          controller.signal,
+        );
+        if (!active) return;
+        if (controller.signal.aborted) throw new Error("Request timed out.");
+        if (isFeedOld(feed)) throw new Error("TransLink feed is out of date.");
+
+        const now = Date.now();
+        setClock(now);
+        setArrivalResult({
+          stopId: stopId,
+          now: now,
+          arrivals: getUpcomingArrivals(feed, stopId, now),
+        });
+      } catch (error) {
+        if (active) {
+          console.log("Live arrivals failed:", error.message);
+          setArrivalResult({ stopId: stopId, error: true });
+        }
+      } finally {
+        clearTimeout(timeout);
+        // wait for this one to finish before loading again
+        if (active) {
+          timer = setTimeout(loadArrivals, conservePower ? 60000 : 30000);
+        }
+      }
+    }
+
+    loadArrivals();
+
+    // stop loading when the stop changes or leaving the screen
+    return () => {
+      active = false;
+      if (controller) controller.abort();
+      clearTimeout(timer);
+      clearTimeout(timeout);
+    };
+  }, [activeScreen, stopId, conservePower]);
+
+  // show a saved stop on the map
   function showFavourite(fav) {
     if (validCoordinates(fav.lat, fav.lng)) {
       setRegion({
@@ -350,18 +389,25 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
 
   function openSaveForm(stop, favourite = null) {
     if (busy || !uid || writeLock.current) return;
-    if (!favourite && !getTranslinkStop(stop?.ref)) {
+    if (!favourite && (!stop || !getTranslinkStop(stop.ref))) {
       Alert.alert(
         "Stop unavailable",
         "This stop is not in the current TransLink lookup.",
       );
       return;
     }
-    // Capture the stop now so a later map selection cannot change the form.
+    // keep a copy so tapping the map can't change the form
     setFormStop(stop);
-    setEditingId(favourite?.id ?? null);
-    setCustomName(favourite?.customName ?? "");
-    setDescription(favourite?.description ?? "");
+
+    if (favourite) {
+      setEditingId(favourite.id);
+      setCustomName(favourite.customName || "");
+      setDescription(favourite.description || "");
+    } else {
+      setEditingId(null);
+      setCustomName("");
+      setDescription("");
+    }
   }
 
   function closeSaveForm() {
@@ -378,9 +424,9 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
     setSaving(true);
 
     try {
-      // CREATE or UPDATE in users/{uid}/favourites.
+      // create or update the saved stop
       await saveFavourite(uid, formStop, customName, description, editingId);
-      // The shared Firestore listener updates both screens.
+      // firestore updates both screens, so just close the form
       setFormStop(null);
       setEditingId(null);
       setCustomName("");
@@ -401,7 +447,9 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
     if (busy || !uid || writeLock.current) return;
     Alert.alert(
       "Remove saved stop?",
-      `Remove "${fav.customName || fav.name || "Saved stop"}" from your favourites? Existing commutes will keep their boarding stop.`,
+      "Remove " +
+        getSavedName(fav) +
+        " from your favourites? Existing commutes will keep their boarding stop.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -418,7 +466,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
     writeLock.current = true;
     setDeletingId(id);
     try {
-      // DELETE: Only remove the favourite, not any saved commute.
+      // only removes the saved stop, not any commutes
       await removeFavourite(uid, id);
     } catch (error) {
       console.log("Delete stop failed:", error.code || error.message);
@@ -429,28 +477,520 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
     }
   }
 
-  // Do not display estimates that have already passed.
-  const visibleArrivals = (currentArrivals?.arrivals ?? []).filter(
-    (arrival) => arrival.time >= clock,
+  // hide arrivals that already passed
+  let visibleArrivals = [];
+  let freshArrivals = false;
+  if (currentArrivals && currentArrivals.arrivals) {
+    visibleArrivals = currentArrivals.arrivals.filter(
+      (arrival) => arrival.time >= clock,
+    );
+  }
+  if (currentArrivals && currentArrivals.now) {
+    freshArrivals = clock - currentArrivals.now <= 120000;
+  }
+
+  let officialName = "Bus stop";
+  if (officialSelected && officialSelected.name) {
+    officialName = officialSelected.name;
+  } else if (selectedStop && selectedStop.name) {
+    officialName = selectedStop.name;
+  }
+
+  // pick what to show for live arrivals
+  let arrivalContent;
+  if (!stopId) {
+    arrivalContent = (
+      <Text style={styles.smallText}>
+        This stop could not be matched to the current TransLink lookup.
+      </Text>
+    );
+  } else if (!currentArrivals) {
+    arrivalContent = (
+      <ActivityIndicator
+        color={accent}
+        accessibilityLabel="Loading live arrivals"
+      />
+    );
+  } else if (currentArrivals.error || !freshArrivals) {
+    arrivalContent = (
+      <Text style={styles.smallText}>
+        Live arrivals are unavailable right now.
+      </Text>
+    );
+  } else if (visibleArrivals.length === 0) {
+    arrivalContent = (
+      <Text style={styles.smallText}>
+        No live arrival estimates for this stop.
+      </Text>
+    );
+  } else {
+    arrivalContent = visibleArrivals.map((arrival) => {
+      const minutes = Math.max(
+        0,
+        Math.ceil((arrival.time - clock) / 60000),
+      );
+      let minutesText = minutes + " min";
+      if (minutes === 0) {
+        minutesText = "Due";
+      }
+
+      let estimateText = "Arrival estimate";
+      if (arrival.kind === "departure") {
+        estimateText = "Departure estimate";
+      }
+
+      let destination = "Destination unavailable";
+      if (arrival.destination) {
+        destination = arrival.destination;
+      }
+
+      return (
+        <View key={arrival.id} style={styles.arrivalRow}>
+          <Text
+            style={[
+              styles.routeBadge,
+              { backgroundColor: tint, color: dark },
+            ]}
+          >
+            {arrival.route}
+          </Text>
+          <View style={styles.flex}>
+            <Text style={styles.destination}>
+              {destination}
+            </Text>
+            <Text style={styles.smallText}>
+              {estimateText}
+            </Text>
+          </View>
+          <Text style={[styles.buttonText, { color: dark }]}>
+            {minutesText}
+          </Text>
+        </View>
+      );
+    });
+  }
+
+  // text for the remove button
+  let removeButtonText = "Remove";
+  if (savedFavourite && deletingId === savedFavourite.id) {
+    removeButtonText = "Removing...";
+  }
+
+  // pick what to show under the arrivals
+  let saveContent;
+  if (savedStops.loading) {
+    saveContent = (
+      <ActivityIndicator
+        color={accent}
+        accessibilityLabel="Loading saved stops"
+      />
+    );
+  } else if (savedStops.error) {
+    saveContent = (
+      <Pressable
+        onPress={savedStops.retry}
+        accessibilityRole="button"
+        style={styles.textButton}
+      >
+        <Text style={[styles.linkText, { color: dark }]}>
+          Saved stops unavailable · Retry
+        </Text>
+      </Pressable>
+    );
+  } else if (savedFavourite) {
+    saveContent = (
+      <>
+        <View style={styles.savedStatus}>
+          <Ionicons name="star" size={18} color={dark} />
+          <Text style={[styles.linkText, { color: dark }]}>
+            Saved to your stops
+          </Text>
+        </View>
+        <View style={styles.actions}>
+          <Pressable
+            accessibilityRole="button"
+            disabled={busy}
+            style={[styles.actionButton, { backgroundColor: tint }]}
+            onPress={() =>
+              openSaveForm(savedFavourite, savedFavourite)
+            }
+          >
+            <Ionicons name="create-outline" size={19} color={dark} />
+            <Text style={[styles.linkText, { color: dark }]}>
+              Edit
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            disabled={busy}
+            style={[styles.actionButton, styles.removeButton]}
+            onPress={() => confirmDelete(savedFavourite)}
+          >
+            <Ionicons
+              name="trash-outline"
+              size={18}
+              color={palette.danger}
+            />
+            <Text style={styles.removeText}>
+              {removeButtonText}
+            </Text>
+          </Pressable>
+        </View>
+      </>
+    );
+  } else {
+    saveContent = (
+      <Pressable
+        accessibilityRole="button"
+        disabled={busy || !officialSelected || !uid}
+        style={[
+          styles.primaryButton,
+          { backgroundColor: palette.primary },
+          (busy || !officialSelected || !uid) && styles.dimmed,
+        ]}
+        onPress={() => openSaveForm(officialSelected)}
+      >
+        <Ionicons name="star-outline" size={20} color="white" />
+        <Text style={styles.primaryText}>Save stop</Text>
+      </Pressable>
+    );
+  }
+
+  // pick what to show for saved stops
+  let favouriteContent;
+  if (savedStops.loading) {
+    favouriteContent = (
+      <ActivityIndicator
+        color={accent}
+        accessibilityLabel="Loading saved stops"
+      />
+    );
+  } else if (savedStops.error) {
+    favouriteContent = (
+      <>
+        <Text style={styles.smallText}>{savedStops.error}</Text>
+        <Pressable
+          onPress={savedStops.retry}
+          accessibilityRole="button"
+          style={styles.textButton}
+        >
+          <Text style={[styles.linkText, { color: dark }]}>
+            Try again
+          </Text>
+        </Pressable>
+      </>
+    );
+  } else if (favourites.length === 0) {
+    favouriteContent = (
+      <Text style={styles.emptyText}>
+        Select a bus stop on the map or below to save it for later. Your
+        saved stops also appear in Schedule.
+      </Text>
+    );
+  } else {
+    favouriteContent = favourites.map((fav) => {
+      const savedName = getSavedName(fav);
+      const hasCustomName = Boolean(fav.customName);
+      const hasDescription = Boolean(fav.description);
+
+      let routes = "Unavailable";
+      if (fav.routes) {
+        routes = fav.routes;
+      }
+
+      let deleteIcon = (
+        <Ionicons name="trash-outline" size={20} color={palette.danger} />
+      );
+      if (deletingId === fav.id) {
+        deleteIcon = <ActivityIndicator color={accent} />;
+      }
+
+      return (
+        <View key={fav.id} style={styles.favouriteCard}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => showFavourite(fav)}
+            style={styles.favouriteHeader}
+          >
+            <View style={[styles.stopIcon, { backgroundColor: tint }]}>
+              <Ionicons name="star" size={20} color={accent} />
+            </View>
+            <View style={styles.flex}>
+              <Text style={styles.favouriteTitle}>{savedName}</Text>
+              {hasCustomName && (
+                <Text style={styles.smallText}>{fav.name}</Text>
+              )}
+              <Text style={styles.smallText}>
+                Stop #{fav.ref} · Routes: {routes}
+              </Text>
+              {!fav.available && (
+                <Text style={styles.removeText}>
+                  No longer in the TransLink lookup
+                </Text>
+              )}
+            </View>
+            <Ionicons
+              name="chevron-forward"
+              size={17}
+              color={palette.muted}
+            />
+          </Pressable>
+          {hasDescription && (
+            <Text style={styles.description}>{fav.description}</Text>
+          )}
+          <View style={styles.actions}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => showFavourite(fav)}
+              style={styles.textButton}
+            >
+              <Text style={[styles.linkText, { color: dark }]}>
+                View arrivals
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={"Edit " + savedName}
+              disabled={busy}
+              onPress={() => openSaveForm(fav, fav)}
+              style={styles.iconButton}
+            >
+              <Ionicons name="create-outline" size={21} color={dark} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={"Remove " + savedName}
+              disabled={busy}
+              onPress={() => confirmDelete(fav)}
+              style={styles.iconButton}
+            >
+              {deleteIcon}
+            </Pressable>
+          </View>
+        </View>
+      );
+    });
+  }
+
+  // routes for the selected stop
+  let routesText = "Unavailable";
+  if (officialSelected && officialSelected.routes) {
+    routesText = officialSelected.routes;
+  } else if (selectedStop && selectedStop.routes) {
+    routesText = selectedStop.routes;
+  }
+
+  let stopNumberText = "Unavailable";
+  if (selectedStop && selectedStop.ref) {
+    stopNumberText = selectedStop.ref;
+  }
+
+  // check which extra details we have
+  let hasSavedName = false;
+  let hasSavedDescription = false;
+  if (savedFavourite) {
+    hasSavedName = Boolean(savedFavourite.customName);
+    hasSavedDescription = Boolean(savedFavourite.description);
+  }
+
+  let showLastChecked = false;
+  if (currentArrivals && currentArrivals.now && !currentArrivals.error) {
+    showLastChecked = freshArrivals;
+  }
+
+  let refreshText = "Refresh nearby stops";
+  if (locating) {
+    refreshText = "Getting location...";
+  }
+
+  // selected stop details, or the stop lists
+  let cardContent;
+  if (selectedStop) {
+    cardContent = (
+      <>
+        {/* selected stop details */}
+        <View style={styles.detailsHeader}>
+          <View style={styles.flex}>
+            {hasSavedName && (
+              <Text style={[styles.alias, { color: dark }]}>
+                {savedFavourite.customName}
+              </Text>
+            )}
+            <Text style={styles.stopName}>{officialName}</Text>
+            <Text style={styles.smallText}>
+              Stop #{stopNumberText}
+            </Text>
+            <Text style={styles.smallText}>
+              Routes: {routesText}
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close stop details"
+            style={styles.iconButton}
+            onPress={() => setSelectedStop(null)}
+          >
+            <Ionicons
+              name="close-outline"
+              size={25}
+              color={palette.muted}
+            />
+          </Pressable>
+        </View>
+
+        <ScrollView
+          key={stopId || selectedStop.ref || selectedStop.id}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          {hasSavedDescription && (
+            <Text style={styles.description}>
+              {savedFavourite.description}
+            </Text>
+          )}
+          <Text style={styles.heading}>Live arrivals</Text>
+          {arrivalContent}
+          {showLastChecked && (
+              <Text style={styles.smallText}>
+                Last checked:{" "}
+                {formatTimestamp(
+                  currentArrivals.now,
+                  preferences.timeFormat,
+                  true,
+                )}
+              </Text>
+            )}
+
+          {saveContent}
+        </ScrollView>
+      </>
+    );
+  } else {
+    cardContent = (
+      <ScrollView
+        key="stops"
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.sectionHeader}>
+          <Text style={styles.heading}>My saved stops</Text>
+          <Text style={styles.smallText}>{favourites.length} saved</Text>
+        </View>
+        {favouriteContent}
+
+        <View style={styles.sectionHeader}>
+          <Text style={styles.heading}>Nearby stops</Text>
+          <Text style={styles.smallText}>Within 500 m</Text>
+        </View>
+        {currentLocation && stops.length === 0 && (
+          <Text style={styles.emptyText}>
+            No bus stops within 500 m of your location.
+          </Text>
+        )}
+        {!currentLocation && !locating && (
+          <Text style={styles.emptyText}>
+            Allow location access or refresh GPS to find nearby stops.
+          </Text>
+        )}
+        {stops.map((stop) => (
+          <Pressable
+            key={stop.ref}
+            accessibilityRole="button"
+            style={styles.nearbyRow}
+            onPress={() => setSelectedStop(stop)}
+          >
+            <Ionicons name="bus-outline" size={21} color={accent} />
+            <View style={styles.flex}>
+              <Text style={styles.nearbyTitle}>{stop.name}</Text>
+              <Text style={styles.smallText}>
+                #{stop.ref} · {Math.round(stop.distance)} m · {stop.routes}
+              </Text>
+            </View>
+            <Ionicons
+              name="chevron-forward"
+              size={16}
+              color={palette.muted}
+            />
+          </Pressable>
+        ))}
+        <Pressable
+          accessibilityRole="button"
+          disabled={locating}
+          style={styles.textButton}
+          onPress={updateLocation}
+        >
+          <Text style={[styles.linkText, { color: dark }]}>
+            {refreshText}
+          </Text>
+        </Pressable>
+      </ScrollView>
+    );
+  }
+
+  // message under the top panel
+  let noticeText = "Live vehicle positions unavailable.";
+  if (locationError) {
+    noticeText = locationError;
+  } else if (locating) {
+    noticeText = "Getting current location...";
+  }
+
+  // text for the save button in the form
+  let saveButtonText = "Save changes";
+  if (saving) {
+    saveButtonText = "Saving...";
+  } else if (editingId === null) {
+    saveButtonText = "Save stop";
+  }
+
+  // battery icon and text for the top panel
+  let batteryIcon = "battery-full-outline";
+  let batteryColor = accent;
+  if (isBatteryLow) {
+    batteryIcon = "battery-dead-outline";
+    batteryColor = palette.danger;
+  }
+
+  let powerText = "Low battery";
+  if (palette.powerSaving) {
+    powerText = "Power saving mode";
+  }
+
+  // text shown in the save and edit form
+  let formTitle = "Edit saved stop";
+  if (editingId === null) {
+    formTitle = "Save bus stop";
+  }
+
+  let formName = "Bus stop";
+  let formRef = "";
+  let formRoutes = "Unavailable";
+  if (formStop) {
+    formRef = formStop.ref;
+    if (formStop.name) {
+      formName = formStop.name;
+    }
+    if (formStop.routes) {
+      formRoutes = formStop.routes;
+    }
+  }
+
+  // saved stops get a gold pin, so leave them out here
+  const regularStops = stops.filter(
+    (stop) => !favourites.some((fav) => isSameStop(fav, stop)),
   );
-  const freshArrivals =
-    currentArrivals?.now && clock - currentArrivals.now <= 120000;
-  const officialName =
-    officialSelected?.name || selectedStop?.name || "Bus stop";
 
-    //ui
-
+  // ui
   return (
     <View style={styles.container}>
-      {/* Keep the original map and marker functionality. */}
-      {/* Some native providers apply the color scheme only on creation. */}
+      {/* key remakes the map when the theme changes */}
       <MapView
         key={palette.powerSaving ? "dark-map" : "light-map"}
         userInterfaceStyle={palette.powerSaving ? "dark" : "light"}
         style={styles.map}
         region={region}
         onRegionChangeComplete={(nextRegion) => setRegion(nextRegion)}
-        showsUserLocation={activeScreen && !!currentLocation}
+        showsUserLocation={activeScreen && currentLocation !== null}
       >
         {currentLocation && (
           <Marker
@@ -459,36 +999,32 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
           />
         )}
 
-        {/* Regular bus stop pins */}
-        {stops
-          .filter((stop) => !favourites.some((fav) => isSameStop(fav, stop)))
-          .map((stop) => (
-            <Marker
-              key={stop.stopId}
-              coordinate={{ latitude: stop.lat, longitude: stop.lng }}
-              accessibilityLabel={stop.name}
-              pinColor={accent}
-              onPress={() => setSelectedStop(stop)}
-            />
-          ))}
+        {/* bus stop pins */}
+        {regularStops.map((stop) => (
+          <Marker
+            key={stop.stopId}
+            coordinate={{ latitude: stop.lat, longitude: stop.lng }}
+            accessibilityLabel={stop.name}
+            pinColor={accent}
+            onPress={() => setSelectedStop(stop)}
+          />
+        ))}
 
-        {/* Keep gold pins for saved stops. */}
+        {/* gold pins for saved stops */}
         {favourites
           .filter((fav) => validCoordinates(fav.lat, fav.lng))
           .map((fav) => (
             <Marker
               key={fav.id}
               coordinate={{ latitude: fav.lat, longitude: fav.lng }}
-              accessibilityLabel={
-                fav.customName || fav.name || "Saved bus stop"
-              }
+              accessibilityLabel={getSavedName(fav)}
               pinColor="gold"
               zIndex={1}
               onPress={() => showFavourite(fav)}
             />
           ))}
 
-        {/* Live vehicle markers */}
+        {/* live bus markers */}
         {buses.map((bus) => (
           <Marker
             key={bus.id}
@@ -504,15 +1040,13 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
         ))}
       </MapView>
 
-      {/* Battery indicator and location status */}
+      {/* battery and location status */}
       <View style={styles.topPanel}>
         <View style={styles.statusCard}>
           <Ionicons
-            name={
-              isBatteryLow ? "battery-dead-outline" : "battery-full-outline"
-            }
+            name={batteryIcon}
             size={20}
-            color={isBatteryLow ? palette.danger : accent}
+            color={batteryColor}
           />
           <View style={styles.flex}>
             <Text style={styles.batteryText}>
@@ -520,8 +1054,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
             </Text>
             {conservePower && (
               <Text style={styles.smallText}>
-                {palette.powerSaving ? "Power saving mode" : "Low battery"} ·
-                slower live updates
+                {powerText} · slower live updates
               </Text>
             )}
           </View>
@@ -543,12 +1076,9 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
       {(locationError || busError || locating) && (
         <View style={styles.statusNotice}>
           <Text style={styles.smallText}>
-            {locationError ||
-              (locating
-                ? "Getting current location..."
-                : "Live vehicle positions unavailable.")}
+            {noticeText}
           </Text>
-          {locationError && (
+          {locationError !== "" && (
             <Pressable
               onPress={updateLocation}
               disabled={locating}
@@ -560,352 +1090,11 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
         </View>
       )}
 
-      {/* Bottom card, preserving the original map/list layout. */}
+      {/* bottom card */}
       <View style={[styles.card, selectedStop && styles.detailsCard]}>
-        {selectedStop ? (
-          <>
-            {/* SELECTED STOP DETAILS */}
-            <View style={styles.detailsHeader}>
-              <View style={styles.flex}>
-                {!!savedFavourite?.customName && (
-                  <Text style={[styles.alias, { color: dark }]}>
-                    {savedFavourite.customName}
-                  </Text>
-                )}
-                <Text style={styles.stopName}>{officialName}</Text>
-                <Text style={styles.smallText}>
-                  Stop #{selectedStop.ref || "Unavailable"}
-                </Text>
-                <Text style={styles.smallText}>
-                  Routes:{" "}
-                  {officialSelected?.routes ||
-                    selectedStop.routes ||
-                    "Unavailable"}
-                </Text>
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Close stop details"
-                style={styles.iconButton}
-                onPress={() => setSelectedStop(null)}
-              >
-                <Ionicons
-                  name="close-outline"
-                  size={25}
-                  color={palette.muted}
-                />
-              </Pressable>
-            </View>
+        {cardContent}
 
-            <ScrollView
-              key={stopId || selectedStop.ref || selectedStop.id}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-            >
-              {!!savedFavourite?.description && (
-                <Text style={styles.description}>
-                  {savedFavourite.description}
-                </Text>
-              )}
-              <Text style={styles.heading}>Live arrivals</Text>
-              {!stopId ? (
-                <Text style={styles.smallText}>
-                  This stop could not be matched to the current TransLink
-                  lookup.
-                </Text>
-              ) : !currentArrivals ? (
-                <ActivityIndicator
-                  color={accent}
-                  accessibilityLabel="Loading live arrivals"
-                />
-              ) : currentArrivals.error || !freshArrivals ? (
-                <Text style={styles.smallText}>
-                  Live arrivals are unavailable right now.
-                </Text>
-              ) : visibleArrivals.length === 0 ? (
-                <Text style={styles.smallText}>
-                  No live arrival estimates for this stop.
-                </Text>
-              ) : (
-                visibleArrivals.map((arrival) => {
-                  const minutes = Math.max(
-                    0,
-                    Math.ceil((arrival.time - clock) / 60000),
-                  );
-                  return (
-                    <View key={arrival.id} style={styles.arrivalRow}>
-                      <Text
-                        style={[
-                          styles.routeBadge,
-                          { backgroundColor: tint, color: dark },
-                        ]}
-                      >
-                        {arrival.route}
-                      </Text>
-                      <View style={styles.flex}>
-                        <Text style={styles.destination}>
-                          {arrival.destination || "Destination unavailable"}
-                        </Text>
-                        <Text style={styles.smallText}>
-                          {arrival.kind === "departure"
-                            ? "Departure estimate"
-                            : "Arrival estimate"}
-                        </Text>
-                      </View>
-                      <Text style={[styles.buttonText, { color: dark }]}>
-                        {minutes === 0 ? "Due" : minutes + " min"}
-                      </Text>
-                    </View>
-                  );
-                })
-              )}
-              {!!currentArrivals?.now &&
-                freshArrivals &&
-                !currentArrivals.error && (
-                  <Text style={styles.smallText}>
-                    Last checked:{" "}
-                    {formatTimestamp(
-                      currentArrivals.now,
-                      preferences.timeFormat,
-                      true,
-                    )}
-                  </Text>
-                )}
-
-              {/* Save or edit personal information for this stop. */}
-              {savedStops.loading ? (
-                <ActivityIndicator
-                  color={accent}
-                  accessibilityLabel="Loading saved stops"
-                />
-              ) : savedStops.error ? (
-                <Pressable
-                  onPress={savedStops.retry}
-                  accessibilityRole="button"
-                  style={styles.textButton}
-                >
-                  <Text style={[styles.linkText, { color: dark }]}>
-                    Saved stops unavailable · Retry
-                  </Text>
-                </Pressable>
-              ) : savedFavourite ? (
-                <>
-                  <View style={styles.savedStatus}>
-                    <Ionicons name="star" size={18} color={dark} />
-                    <Text style={[styles.linkText, { color: dark }]}>
-                      Saved to your stops
-                    </Text>
-                  </View>
-                  <View style={styles.actions}>
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={busy}
-                      style={[styles.actionButton, { backgroundColor: tint }]}
-                      onPress={() =>
-                        openSaveForm(savedFavourite, savedFavourite)
-                      }
-                    >
-                      <Ionicons name="create-outline" size={19} color={dark} />
-                      <Text style={[styles.linkText, { color: dark }]}>
-                        Edit
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={busy}
-                      style={[styles.actionButton, styles.removeButton]}
-                      onPress={() => confirmDelete(savedFavourite)}
-                    >
-                      <Ionicons
-                        name="trash-outline"
-                        size={18}
-                        color={palette.danger}
-                      />
-                      <Text style={styles.removeText}>
-                        {deletingId === savedFavourite.id
-                          ? "Removing..."
-                          : "Remove"}
-                      </Text>
-                    </Pressable>
-                  </View>
-                </>
-              ) : (
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={busy || !officialSelected || !uid}
-                  style={[
-                    styles.primaryButton,
-                    { backgroundColor: palette.primary },
-                    (busy || !officialSelected || !uid) && styles.dimmed,
-                  ]}
-                  onPress={() => openSaveForm(officialSelected)}
-                >
-                  <Ionicons name="star-outline" size={20} color="white" />
-                  <Text style={styles.primaryText}>Save stop</Text>
-                </Pressable>
-              )}
-            </ScrollView>
-          </>
-        ) : (
-          /* SAVED STOPS AND NEARBY STOPS */
-          <ScrollView
-            key="stops"
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-          >
-            <View style={styles.sectionHeader}>
-              <Text style={styles.heading}>My saved stops</Text>
-              <Text style={styles.smallText}>{favourites.length} saved</Text>
-            </View>
-            {savedStops.loading ? (
-              <ActivityIndicator
-                color={accent}
-                accessibilityLabel="Loading saved stops"
-              />
-            ) : savedStops.error ? (
-              <>
-                <Text style={styles.smallText}>{savedStops.error}</Text>
-                <Pressable
-                  onPress={savedStops.retry}
-                  accessibilityRole="button"
-                  style={styles.textButton}
-                >
-                  <Text style={[styles.linkText, { color: dark }]}>
-                    Try again
-                  </Text>
-                </Pressable>
-              </>
-            ) : favourites.length === 0 ? (
-              <Text style={styles.emptyText}>
-                Select a bus stop on the map or below to save it for later. Your
-                saved stops also appear in Schedule.
-              </Text>
-            ) : (
-              favourites.map((fav) => (
-                <View key={fav.id} style={styles.favouriteCard}>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => showFavourite(fav)}
-                    style={styles.favouriteHeader}
-                  >
-                    <View style={[styles.stopIcon, { backgroundColor: tint }]}>
-                      <Ionicons name="star" size={20} color={accent} />
-                    </View>
-                    <View style={styles.flex}>
-                      <Text style={styles.favouriteTitle}>
-                        {fav.customName || fav.name || "Saved stop"}
-                      </Text>
-                      {!!fav.customName && (
-                        <Text style={styles.smallText}>{fav.name}</Text>
-                      )}
-                      <Text style={styles.smallText}>
-                        Stop #{fav.ref} · Routes: {fav.routes || "Unavailable"}
-                      </Text>
-                      {!fav.available && (
-                        <Text style={styles.removeText}>
-                          No longer in the TransLink lookup
-                        </Text>
-                      )}
-                    </View>
-                    <Ionicons
-                      name="chevron-forward"
-                      size={17}
-                      color={palette.muted}
-                    />
-                  </Pressable>
-                  {!!fav.description && (
-                    <Text style={styles.description}>{fav.description}</Text>
-                  )}
-                  <View style={styles.actions}>
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => showFavourite(fav)}
-                      style={styles.textButton}
-                    >
-                      <Text style={[styles.linkText, { color: dark }]}>
-                        View arrivals
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Edit ${fav.customName || fav.name}`}
-                      disabled={busy}
-                      onPress={() => openSaveForm(fav, fav)}
-                      style={styles.iconButton}
-                    >
-                      <Ionicons name="create-outline" size={21} color={dark} />
-                    </Pressable>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Remove ${fav.customName || fav.name}`}
-                      disabled={busy}
-                      onPress={() => confirmDelete(fav)}
-                      style={styles.iconButton}
-                    >
-                      {deletingId === fav.id ? (
-                        <ActivityIndicator color={accent} />
-                      ) : (
-                        <Ionicons
-                          name="trash-outline"
-                          size={20}
-                          color={palette.danger}
-                        />
-                      )}
-                    </Pressable>
-                  </View>
-                </View>
-              ))
-            )}
-
-            <View style={styles.sectionHeader}>
-              <Text style={styles.heading}>Nearby stops</Text>
-              <Text style={styles.smallText}>Within 500 m</Text>
-            </View>
-            {currentLocation && stops.length === 0 && (
-              <Text style={styles.emptyText}>
-                No bus stops within 500 m of your location.
-              </Text>
-            )}
-            {!currentLocation && !locating && (
-              <Text style={styles.emptyText}>
-                Allow location access or refresh GPS to find nearby stops.
-              </Text>
-            )}
-            {stops.map((stop) => (
-              <Pressable
-                key={stop.ref}
-                accessibilityRole="button"
-                style={styles.nearbyRow}
-                onPress={() => setSelectedStop(stop)}
-              >
-                <Ionicons name="bus-outline" size={21} color={accent} />
-                <View style={styles.flex}>
-                  <Text style={styles.nearbyTitle}>{stop.name}</Text>
-                  <Text style={styles.smallText}>
-                    #{stop.ref} · {Math.round(stop.distance)} m · {stop.routes}
-                  </Text>
-                </View>
-                <Ionicons
-                  name="chevron-forward"
-                  size={16}
-                  color={palette.muted}
-                />
-              </Pressable>
-            ))}
-            <Pressable
-              accessibilityRole="button"
-              disabled={locating}
-              style={styles.textButton}
-              onPress={updateLocation}
-            >
-              <Text style={[styles.linkText, { color: dark }]}>
-                {locating ? "Getting location..." : "Refresh nearby stops"}
-              </Text>
-            </Pressable>
-          </ScrollView>
-        )}
-
-        {/* Required transit data attribution */}
+        {/* translink requires this credit */}
         <Text style={styles.attribution}>
           Route and arrival data used in this product or service is provided by
           permission of TransLink. TransLink assumes no responsibility for the
@@ -913,11 +1102,9 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
         </Text>
       </View>
 
-      {/* =====================================
-          SAVE / EDIT BUS STOP MODAL
-      ===================================== */}
+      {/* save and edit form */}
       <Modal
-        visible={!!formStop}
+        visible={formStop !== null}
         transparent
         animationType={palette.powerSaving ? "none" : "fade"}
         onRequestClose={closeSaveForm}
@@ -933,7 +1120,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
             >
               <View style={styles.detailsHeader}>
                 <Text style={styles.modalTitle}>
-                  {editingId === null ? "Save bus stop" : "Edit saved stop"}
+                  {formTitle}
                 </Text>
                 <Pressable
                   accessibilityRole="button"
@@ -951,11 +1138,10 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
               </View>
               <View style={[styles.formStop, { backgroundColor: tint }]}>
                 <Text style={styles.favouriteTitle}>
-                  {formStop?.name || "Bus stop"}
+                  {formName}
                 </Text>
                 <Text style={styles.smallText}>
-                  Stop #{formStop?.ref} · Routes:{" "}
-                  {formStop?.routes || "Unavailable"}
+                  Stop #{formRef} · Routes: {formRoutes}
                 </Text>
               </View>
               <Text style={styles.fieldLabel}>Custom name (optional)</Text>
@@ -1002,11 +1188,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
               >
                 {saving && <ActivityIndicator color="white" />}
                 <Text style={styles.primaryText}>
-                  {saving
-                    ? "Saving..."
-                    : editingId === null
-                      ? "Save stop"
-                      : "Save changes"}
+                  {saveButtonText}
                 </Text>
               </Pressable>
               <Pressable
@@ -1025,8 +1207,7 @@ export default function MapScreen({ color, preferences = defaultPreferences }) {
   );
 }
 
-// styles
-
+// styles use the theme colors
 function createStyles(palette) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: palette.background },
@@ -1075,7 +1256,7 @@ function createStyles(palette) {
       gap: 4,
     },
 
-    // Bottom sheet and stop details
+    // bottom card and stop details
     card: {
       position: "absolute",
       left: 16,
@@ -1156,7 +1337,7 @@ function createStyles(palette) {
       marginTop: 8,
     },
 
-    // Saved stop cards and nearby stops
+    // saved and nearby stops
     favouriteCard: {
       borderRadius: 12,
       backgroundColor: palette.surfaceAlt,
@@ -1229,7 +1410,7 @@ function createStyles(palette) {
     },
     primaryText: { color: palette.onPrimary, fontWeight: "700", fontSize: 14 },
 
-    // Save/edit modal
+    // save and edit form
     modalBackdrop: {
       flex: 1,
       backgroundColor: "#00000066",
@@ -1270,7 +1451,7 @@ function createStyles(palette) {
     descriptionInput: { minHeight: 80, textAlignVertical: "top" },
     cancelButton: { alignItems: "center" },
 
-    // Original live vehicle marker appearance
+    // live bus marker
     bus: {
       alignItems: "center",
       backgroundColor: palette.surface,
