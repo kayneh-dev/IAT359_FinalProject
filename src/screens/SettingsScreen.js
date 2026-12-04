@@ -7,14 +7,14 @@ import {ActivityIndicator, Alert, Image, Linking, Platform, Pressable, ScrollVie
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { firebase_auth } from "../firebaseConfig";
-import { themes, useThemedStyles } from "../theme";
+import { themes, useAppTheme } from "../theme";
 import { cities } from "../cities";
 import { defaultPreferences } from "../units";
 
-// preference selection row
-
+// a row of option buttons
 function OptionRow({ label, icon, options, selected, onSelect }) {
-  const { palette, styles } = useThemedStyles(createStyles);
+  const palette = useAppTheme();
+  const styles = createStyles(palette);
   return (
     <View style={styles.optionRow}>
       <View style={styles.rowLabel}>
@@ -28,7 +28,7 @@ function OptionRow({ label, icon, options, selected, onSelect }) {
             <Pressable
               key={option.value}
               accessibilityRole="button"
-              accessibilityLabel={`${label}: ${option.label}`}
+              accessibilityLabel={label + ": " + option.label}
               accessibilityState={{ selected: isSelected }}
               onPress={() => onSelect(option.value)}
               style={({ pressed }) => [
@@ -51,7 +51,8 @@ function OptionRow({ label, icon, options, selected, onSelect }) {
 }
 
 function SectionLabel({ children }) {
-  const { styles } = useThemedStyles(createStyles);
+  const palette = useAppTheme();
+  const styles = createStyles(palette);
   return (
     <Text accessibilityRole="header" style={styles.section}>
       {children}
@@ -65,12 +66,10 @@ function openSource(url) {
   );
 }
 
-// local storage for profile photos
-
-// Store a small filename in AsyncStorage, not the full image.
-// Each signed-in account has its own photo on this device.
+// save profile photos on the phone
+// only the file name goes in storage, one per user
 function profilePhotoKey(uid) {
-  return `profilePhoto:${uid}`;
+  return "profilePhoto:" + uid;
 }
 
 function profilePhotoDirectory(uid) {
@@ -82,7 +81,7 @@ function profilePhotoDirectory(uid) {
 }
 
 function savedPhotoFile(uid, filename) {
-  // Only accept filenames created by this feature.
+  // only accept file names that we made
   if (
     typeof filename !== "string" ||
     !/^avatar-[0-9]+-[a-z0-9]+\.(jpg|jpeg|png|heic|heif|webp|avif|bmp|gif)$/.test(
@@ -98,14 +97,17 @@ async function loadProfilePhoto(uid) {
   if (!uid || Platform.OS === "web") return null;
   const filename = await AsyncStorage.getItem(profilePhotoKey(uid));
   const file = savedPhotoFile(uid, filename);
-  return file?.exists ? file.uri : null;
+  if (file && file.exists) {
+    return file.uri;
+  }
+  return null;
 }
 
 function deletePhotoFile(file) {
   try {
-    if (file?.exists) file.delete();
-  } catch {
-    // A cleanup failure must not undo a successfully saved new photo.
+    if (file && file.exists) file.delete();
+  } catch (error) {
+    // it's ok if deleting the old file fails
   }
 }
 
@@ -117,16 +119,16 @@ async function saveProfilePhoto(uid, uri) {
 
   const source = new File(uri);
   const extension = source.extension.toLowerCase();
-  // Preserve the actual format returned by the camera or gallery.
+  // keep the same image type
   if (!/^\.(jpg|jpeg|png|heic|heif|webp|avif|bmp|gif)$/.test(extension)) {
     throw new Error("Unsupported profile photo format.");
   }
-  const suffix = extension;
-  const filename = `avatar-${Date.now()}-${Math.random().toString(36).slice(2, 10) || "0"}${suffix}`;
+  // random part so each file name is different
+  const randomPart = Math.random().toString(36).slice(2, 10) || "0";
+  const filename = "avatar-" + Date.now() + "-" + randomPart + extension;
   const destination = new File(directory, filename);
 
-  // Copy the temporary selected image before saving its reference.
-  // If saving fails, keep the previous profile photo.
+  // copy the photo first, keep the old one if this fails
   try {
     await source.copy(destination);
     if (!destination.exists || destination.size <= 0) {
@@ -149,34 +151,36 @@ async function removeProfilePhoto(uid) {
   deletePhotoFile(savedPhotoFile(uid, filename));
 }
 
-// profile card with photo, name, email, and options to change
-
+// profile card with photo, name and email
 function ProfileCard({ user, onChangeName }) {
-  const { palette, styles } = useThemedStyles(createStyles);
-  const uid = user?.uid;
+  const palette = useAppTheme();
+  const styles = createStyles(palette);
+  const uid = user ? user.uid : null;
   const [photoUri, setPhotoUri] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const mounted = useRef(false);
 
-  // Restore the photo when Settings first opens. The parent keys this
-  // component by UID, preventing one account's photo appearing on another.
+  // load the saved photo when settings opens
   useEffect(() => {
     mounted.current = true;
     let active = true;
     setPhotoUri(null);
     setLoading(true);
-    loadProfilePhoto(uid)
-      .then((uri) => {
+
+    async function showSavedPhoto() {
+      try {
+        const uri = await loadProfilePhoto(uid);
         if (active) setPhotoUri(uri);
-      })
-      .catch(() => {
-        // An unreadable or missing photo falls back to the person icon.
-      })
-      .finally(() => {
+      } catch (error) {
+        // show the person icon if the photo can't be read
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    }
+
+    showSavedPhoto();
     return () => {
       active = false;
       mounted.current = false;
@@ -186,7 +190,13 @@ function ProfileCard({ user, onChangeName }) {
   const photoUnavailable = !uid || Platform.OS === "web";
   const disabled = photoUnavailable || loading || busy;
 
-  // Use the native selection dialog so the profile card stays compact.
+  // make sure the same user is still signed in
+  function isSameUser() {
+    const currentUser = firebase_auth.currentUser;
+    return currentUser !== null && currentUser.uid === uid;
+  }
+
+  // ask camera or gallery
   function choosePhoto() {
     if (disabled || lock.current) return;
     Alert.alert(
@@ -201,23 +211,17 @@ function ProfileCard({ user, onChangeName }) {
     );
   }
 
-  // Both photo sources use the same editing and persistent storage logic.
+  // take or choose a photo, then save it
   async function pickPhoto(source) {
-    if (
-      disabled ||
-      lock.current ||
-      !mounted.current ||
-      firebase_auth.currentUser?.uid !== uid
-    )
+    if (disabled || lock.current || !mounted.current || !isSameUser()) {
       return;
+    }
     lock.current = true;
     setBusy(true);
     try {
       const useCamera = source === "camera";
 
-      // Only request camera permission when the camera is chosen.
-      // The native photo picker lets the user select a photo without
-      // requesting broad access to their entire media library.
+      // only the camera needs permission
       if (useCamera) {
         const permission = await ImagePicker.requestCameraPermissionsAsync();
         if (!permission.granted) {
@@ -231,7 +235,7 @@ function ProfileCard({ user, onChangeName }) {
         }
       }
 
-      if (!mounted.current || firebase_auth.currentUser?.uid !== uid) return;
+      if (!mounted.current || !isSameUser()) return;
 
       const options = {
         mediaTypes: ["images"],
@@ -242,21 +246,25 @@ function ProfileCard({ user, onChangeName }) {
         allowsMultipleSelection: false,
       };
 
-      const result = useCamera
-        ? await ImagePicker.launchCameraAsync({
-            ...options,
-            cameraType: ImagePicker.CameraType.front,
-          })
-        : await ImagePicker.launchImageLibraryAsync(options);
+      let result;
+      if (useCamera) {
+        options.cameraType = ImagePicker.CameraType.front;
+        result = await ImagePicker.launchCameraAsync(options);
+      } else {
+        result = await ImagePicker.launchImageLibraryAsync(options);
+      }
 
-      // Canceling leaves the existing photo unchanged.
+      // do nothing if they cancel
       if (result.canceled) return;
-      const uri = result.assets?.[0]?.uri;
+      let uri = null;
+      if (result.assets && result.assets.length > 0) {
+        uri = result.assets[0].uri;
+      }
       if (!uri) throw new Error("No photo was returned.");
-      if (!mounted.current || firebase_auth.currentUser?.uid !== uid) return;
+      if (!mounted.current || !isSameUser()) return;
 
       const savedUri = await saveProfilePhoto(uid, uri);
-      if (mounted.current && firebase_auth.currentUser?.uid === uid) {
+      if (mounted.current && isSameUser()) {
         setPhotoUri(savedUri);
       }
     } catch (error) {
@@ -281,7 +289,7 @@ function ProfileCard({ user, onChangeName }) {
     try {
       await removeProfilePhoto(uid);
       if (mounted.current) setPhotoUri(null);
-    } catch {
+    } catch (error) {
       if (mounted.current)
         Alert.alert(
           "Remove failed",
@@ -291,6 +299,43 @@ function ProfileCard({ user, onChangeName }) {
       lock.current = false;
       if (mounted.current) setBusy(false);
     }
+  }
+
+  // spinner, photo, or person icon
+  let avatarContent;
+  if (loading || busy) {
+    avatarContent = <ActivityIndicator color={palette.accent} />;
+  } else if (photoUri) {
+    avatarContent = (
+      <Image
+        source={{ uri: photoUri }}
+        style={styles.avatarImage}
+        resizeMode="cover"
+        onError={() => setPhotoUri(null)}
+      />
+    );
+  } else {
+    avatarContent = (
+      <Ionicons name="person-outline" size={30} color={palette.accent} />
+    );
+  }
+
+  let photoText = "Add profile photo";
+  if (loading) {
+    photoText = "Loading photo…";
+  } else if (busy) {
+    photoText = "Please wait…";
+  } else if (photoUri) {
+    photoText = "Change photo";
+  }
+
+  const hasPhoto = Boolean(photoUri);
+
+  let userName = "No name";
+  let userEmail = "";
+  if (user) {
+    userName = user.displayName || "No name";
+    userEmail = user.email || "";
   }
 
   return (
@@ -308,22 +353,7 @@ function ProfileCard({ user, onChangeName }) {
       >
         <View style={styles.avatarFrame}>
           <View style={styles.avatar}>
-            {loading || busy ? (
-              <ActivityIndicator color={palette.accent} />
-            ) : photoUri ? (
-              <Image
-                source={{ uri: photoUri }}
-                style={styles.avatarImage}
-                resizeMode="cover"
-                onError={() => setPhotoUri(null)}
-              />
-            ) : (
-              <Ionicons
-                name="person-outline"
-                size={30}
-                color={palette.accent}
-              />
-            )}
+            {avatarContent}
           </View>
           {!photoUnavailable && (
             <View style={styles.cameraBadge}>
@@ -332,18 +362,10 @@ function ProfileCard({ user, onChangeName }) {
           )}
         </View>
         <View style={styles.flex}>
-          <Text style={styles.name}>{user?.displayName || "No name"}</Text>
-          <Text style={styles.smallText}>{user?.email || ""}</Text>
+          <Text style={styles.name}>{userName}</Text>
+          <Text style={styles.smallText}>{userEmail}</Text>
           {!photoUnavailable && (
-            <Text style={styles.photoLink}>
-              {loading
-                ? "Loading photo…"
-                : busy
-                  ? "Please wait…"
-                  : photoUri
-                    ? "Change photo"
-                    : "Add profile photo"}
-            </Text>
+            <Text style={styles.photoLink}>{photoText}</Text>
           )}
         </View>
       </Pressable>
@@ -357,7 +379,7 @@ function ProfileCard({ user, onChangeName }) {
         <Text style={[styles.label, styles.flex]}>Change name</Text>
         <Ionicons name="chevron-forward" size={16} color={palette.muted} />
       </Pressable>
-      {!!photoUri && (
+      {hasPhoto && (
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ disabled }}
@@ -373,18 +395,18 @@ function ProfileCard({ user, onChangeName }) {
   );
 }
 
-// settings
-
+// settings screen
 export default function SettingsScreen({
   themeKey,
   setThemeKey,
   preferences = defaultPreferences,
   changePreference,
 }) {
-  const { palette, styles } = useThemedStyles(createStyles);
+  const palette = useAppTheme();
+  const styles = createStyles(palette);
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
-  // Refresh the profile name after returning from EditName.
+  // redraw so a new name shows up
   useIsFocused();
   const user = firebase_auth.currentUser;
   const [cityExpanded, setCityExpanded] = useState(false);
@@ -396,15 +418,23 @@ export default function SettingsScreen({
   const cityLabel =
     preferences.city === "Auto" ? "Use my location" : preferences.city;
 
-  // The switch controls only the manual preference. The phone's own power
-  // saver is always respected, even if this switch is off.
-  const powerStatus = effectivePowerSaving
-    ? manualPowerSaving && systemLowPower
-      ? "Active · manual + phone"
-      : systemLowPower
-        ? "Active · phone Low Power Mode"
-        : "Active · manual"
-    : "Off · normal live updates";
+  // the phone's low power mode still applies when the switch is off
+  let powerStatus = "Off · normal live updates";
+  if (effectivePowerSaving) {
+    if (manualPowerSaving && systemLowPower) {
+      powerStatus = "Active · manual + phone";
+    } else if (systemLowPower) {
+      powerStatus = "Active · phone Low Power Mode";
+    } else {
+      powerStatus = "Active · manual";
+    }
+  }
+
+  // "Use my location" goes first, then every city
+  const cityOptions = [{ name: "Auto", label: "Use my location" }];
+  for (let i = 0; i < cities.length; i++) {
+    cityOptions.push({ name: cities[i].name, label: cities[i].name });
+  }
 
   function chooseCity(value) {
     changePreference("city", value);
@@ -424,14 +454,14 @@ export default function SettingsScreen({
       </View>
 
       <View style={styles.dashboard}>
-        {/* ACCOUNT */}
+        {/* account */}
         <ProfileCard
-          key={user?.uid || "signed-out"}
+          key={user ? user.uid : "signed-out"}
           user={user}
           onChangeName={() => navigation.navigate("EditName")}
         />
 
-        {/* APPEARANCE AND BATTERY */}
+        {/* appearance and battery */}
         <SectionLabel>Appearance &amp; battery</SectionLabel>
         <View style={styles.card}>
           <View style={styles.rowLabel}>
@@ -443,13 +473,14 @@ export default function SettingsScreen({
             <Text style={styles.label}>Accent colour</Text>
           </View>
           <View style={styles.themeOptions}>
-            {Object.entries(themes).map(([key, swatch]) => {
+            {Object.keys(themes).map((key) => {
               const selected = themeKey === key;
+              const swatch = themes[key];
               return (
                 <Pressable
                   key={key}
                   accessibilityRole="button"
-                  accessibilityLabel={`${key} accent colour`}
+                  accessibilityLabel={key + " accent colour"}
                   accessibilityState={{ selected }}
                   onPress={() => setThemeKey(key)}
                   style={({ pressed }) => [
@@ -513,7 +544,7 @@ export default function SettingsScreen({
           </View>
         </View>
 
-        {/* UNITS AND TIME */}
+        {/* units and time */}
         <SectionLabel>Preferences</SectionLabel>
         <View style={styles.card}>
           <OptionRow
@@ -550,13 +581,13 @@ export default function SettingsScreen({
           />
         </View>
 
-        {/* WEATHER LOCATION */}
+        {/* weather location */}
         <SectionLabel>Weather location</SectionLabel>
         <View style={styles.card}>
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ expanded: cityExpanded }}
-            accessibilityLabel={`Weather location: ${cityLabel}`}
+            accessibilityLabel={"Weather location: " + cityLabel}
             onPress={() => setCityExpanded((value) => !value)}
             style={({ pressed }) => [
               styles.actionRow,
@@ -585,13 +616,7 @@ export default function SettingsScreen({
           {cityExpanded && (
             <>
               <View style={styles.divider} />
-              {[
-                { name: "Auto", label: "Use my location" },
-                ...cities.map((city) => ({
-                  name: city.name,
-                  label: city.name,
-                })),
-              ].map((city) => {
+              {cityOptions.map((city) => {
                 const selected = preferences.city === city.name;
                 return (
                   <Pressable
@@ -628,7 +653,7 @@ export default function SettingsScreen({
           )}
         </View>
 
-        {/* ABOUT THIS APP AND LOG OUT */}
+        {/* about and log out */}
         <View style={styles.card}>
           <Pressable
             accessibilityRole="button"
@@ -714,8 +739,7 @@ export default function SettingsScreen({
   );
 }
 
-// light and dark theme styles
-
+// styles use the theme colors
 function createStyles(palette) {
   return StyleSheet.create({
     screen: { flex: 1, backgroundColor: palette.background },

@@ -559,7 +559,7 @@ function LiveDeparturesCard({
                 )}
               </View>
               <Text style={[styles.transitTime, { color: dark }]}>
-                {minutes <= 1 ? "Due" : `${minutes} min`}
+                {minutes <= 1 ? "Due" : minutes + " min"}
               </Text>
             </View>
           );
@@ -593,7 +593,7 @@ function LiveDeparturesCard({
             <Text style={[styles.stopName, { color: dark }]}>{stop.name}</Text>
             <Text style={styles.smallText}>
               #{stop.ref} ·{" "}
-              {preferredRoute ? `Route ${preferredRoute}` : "All routes"}
+              {preferredRoute ? "Route " + preferredRoute : "All routes"}
             </Text>
           </View>
           {!invalidRoute && (
@@ -643,7 +643,7 @@ function LiveDeparturesCard({
                   accessibilityLabel={
                     expanded
                       ? "Show fewer departures"
-                      : `View all ${arrivals.length} departures`
+                      : "View all " + arrivals.length + " departures"
                   }
                   onPress={toggleDepartures}
                   style={({ pressed }) => [
@@ -652,7 +652,7 @@ function LiveDeparturesCard({
                   ]}
                 >
                   <Text style={[styles.linkText, { color: dark }]}>
-                    {expanded ? "Show less" : `View all (${arrivals.length})`}
+                    {expanded ? "Show less" : "View all (" + arrivals.length + ")"}
                   </Text>
                   <Ionicons
                     name={expanded ? "chevron-up" : "chevron-down"}
@@ -742,6 +742,9 @@ function WeatherCard({
     }, [showWeather, weatherIconOffset, palette.powerSaving]),
   );
 
+  const hasLocationName = Boolean(locationName);
+  const hasSubtitle = Boolean(subtitle);
+
   // pick what to show in the weather card
   let weatherContent;
   if (weatherLoading) {
@@ -830,7 +833,7 @@ function WeatherCard({
         <Text accessibilityRole="header" style={styles.sectionTitle}>
           Current weather
         </Text>
-        {!!locationName && (
+        {hasLocationName && (
           <View style={styles.weatherCity}>
             <Ionicons name="location-outline" size={15} color={dark} />
             <Text style={[styles.cityName, { color: dark }]}>
@@ -840,7 +843,7 @@ function WeatherCard({
         )}
       </View>
       {/* message when we used a fallback city */}
-      {!!subtitle && <Text style={styles.smallText}>{subtitle}</Text>}
+      {hasSubtitle && <Text style={styles.smallText}>{subtitle}</Text>}
 
       {weatherContent}
     </View>

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {ActivityIndicator, Alert, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,} from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
@@ -7,19 +7,13 @@ import * as Location from "expo-location";
 import {addDoc, collection, deleteDoc, doc, getDocs, updateDoc,} from "firebase/firestore";
 
 import { db, firebase_auth } from "../firebaseConfig";
-import { useThemedStyles } from "../theme";
+import { useAppTheme } from "../theme";
 import { defaultPreferences, formatTime } from "../units";
 import { getNearbyTranslinkStops, getTranslinkStop } from "../translinkStops";
 import { useSavedStops } from "../savedStops";
 import {DEFAULT_PLACES, PLACE_CATEGORIES, placeIcon, savePlace, removePlace, useSavedPlaces,} from "../savedPlaces";
 
-//theme
-
-// Match the colours used on HomeScreen.
-
-// weekday data
-
-// JavaScript Date uses 0 for Sunday and 1 for Monday.
+// day ids match javascript dates, sunday is 0
 const WEEKDAYS = [
   { id: 1, label: "Mon" },
   { id: 2, label: "Tue" },
@@ -30,9 +24,9 @@ const WEEKDAYS = [
   { id: 0, label: "Sun" },
 ];
 
-// Convert weekday IDs into readable text.
+// turn day ids into text
 function dayLabels(days) {
-  if (!Array.isArray(days) || !days.length) {
+  if (!Array.isArray(days) || days.length === 0) {
     return "No days selected";
   }
 
@@ -41,9 +35,7 @@ function dayLabels(days) {
     .join(", ");
 }
 
-// location helpers
-
-// Check whether the coordinates are valid.
+// check that the coordinates are valid
 function validCoordinates(latitude, longitude) {
   return (
     Number.isFinite(latitude) &&
@@ -55,7 +47,7 @@ function validCoordinates(latitude, longitude) {
   );
 }
 
-// Expand common abbreviations before searching.
+// spell out sfu and ubc before searching
 function prepareSearchQuery(query) {
   return query
     .trim()
@@ -63,36 +55,59 @@ function prepareSearchQuery(query) {
     .replace(/\bUBC\b/gi, "University of British Columbia");
 }
 
-// Convert the Photon API result into a readable address.
-function formatPhotonAddress(properties) {
-  const street = [properties.housenumber, properties.street]
-    .filter(Boolean)
-    .join(" ");
-
-  const parts = [
-    properties.name,
-    street,
-    properties.district,
-    properties.city ||
-      properties.town ||
-      properties.village ||
-      properties.county,
-    properties.state,
-    properties.postcode,
-    properties.country,
-  ];
-
-  // Remove empty values and duplicate address components.
-  return [...new Set(parts.filter(Boolean))].join(", ");
+// join the parts, skipping empty and repeated ones
+function joinParts(parts, separator) {
+  const list = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i] && !list.includes(parts[i])) {
+      list.push(parts[i]);
+    }
+  }
+  return list.join(separator);
 }
 
-// location search using openstreetmap api
+// turn a photon result into an address
+function formatPhotonAddress(properties) {
+  const street = joinParts([properties.housenumber, properties.street], " ");
+  const city =
+    properties.city ||
+    properties.town ||
+    properties.village ||
+    properties.county;
 
+  return joinParts(
+    [
+      properties.name,
+      street,
+      properties.district,
+      city,
+      properties.state,
+      properties.postcode,
+      properties.country,
+    ],
+    ", ",
+  );
+}
+
+// turn the phone's address result into one line of text
+function formatDeviceAddress(match) {
+  if (match.formattedAddress) {
+    return match.formattedAddress;
+  }
+
+  const street = joinParts([match.streetNumber, match.street], " ");
+  return joinParts(
+    [street, match.city, match.region, match.postalCode, match.country],
+    ", ",
+  );
+}
+
+// search for places using the photon api
 async function findPhotonLocations(query) {
   const searchQuery = prepareSearchQuery(query);
   if (!searchQuery) return [];
 
-  // Keep the same geographic search area used by the commute form.
+  // only search around metro vancouver
   const boundingBox = "-123.4,49.0,-122.35,49.55";
   const url =
     "https://photon.komoot.io/api/?q=" +
@@ -100,7 +115,7 @@ async function findPhotonLocations(query) {
     "&limit=5&lang=en&lat=49.25&lon=-123.0&bbox=" +
     encodeURIComponent(boundingBox);
 
-  // Avoid leaving the form stuck in a loading state if the server is slow.
+  // give up after 15 seconds
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
@@ -109,12 +124,18 @@ async function findPhotonLocations(query) {
       throw new Error("Location server returned " + response.status);
     const data = await response.json();
     const results = [];
-    for (const feature of Array.isArray(data.features) ? data.features : []) {
-      const coordinates = feature?.geometry?.coordinates;
-      if (feature?.geometry?.type !== "Point" || !Array.isArray(coordinates))
-        continue;
-      // GeoJSON stores longitude before latitude.
-      const [longitude, latitude] = coordinates;
+    let features = [];
+    if (Array.isArray(data.features)) {
+      features = data.features;
+    }
+    for (let i = 0; i < features.length; i++) {
+      const feature = features[i];
+      if (!feature.geometry || feature.geometry.type !== "Point") continue;
+      const coordinates = feature.geometry.coordinates;
+      if (!Array.isArray(coordinates)) continue;
+      // longitude comes first in this data
+      const longitude = coordinates[0];
+      const latitude = coordinates[1];
       if (!validCoordinates(latitude, longitude)) continue;
       const address = formatPhotonAddress(feature.properties || {});
       if (address) results.push({ latitude, longitude, address });
@@ -129,8 +150,7 @@ function openLocationAttribution() {
   Linking.openURL("https://www.openstreetmap.org/copyright").catch(() => {});
 }
 
-// Retrieve previously saved coordinates from Firestore.
-// Older commute documents may not contain these fields.
+// get saved coordinates, older commutes may not have them
 function getSavedLocation(commute, field) {
   const latitude = commute[field + "Latitude"];
   const longitude = commute[field + "Longitude"];
@@ -146,10 +166,17 @@ function getSavedLocation(commute, field) {
   };
 }
 
-// form components
-
-function FormField({ label, ...props }) {
-  const { palette, styles } = useThemedStyles(createStyles);
+function FormField({
+  label,
+  placeholder,
+  value,
+  onChangeText,
+  editable,
+  maxLength,
+  autoCapitalize,
+}) {
+  const palette = useAppTheme();
+  const styles = createStyles(palette);
   return (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>{label}</Text>
@@ -159,15 +186,18 @@ function FormField({ label, ...props }) {
         accessibilityLabel={label}
         placeholderTextColor={palette.placeholder}
         keyboardAppearance={palette.powerSaving ? "dark" : "light"}
-        {...props}
+        placeholder={placeholder}
+        value={value}
+        onChangeText={onChangeText}
+        editable={editable}
+        maxLength={maxLength}
+        autoCapitalize={autoCapitalize}
       />
     </View>
   );
 }
 
-// location input field
-
-// This component is used for both origin and destination.
+// used for both from and to
 function LocationField({
   label,
   placeholder,
@@ -189,12 +219,87 @@ function LocationField({
   dark,
   tint,
 }) {
-  const { palette, styles } = useThemedStyles(createStyles);
+  const palette = useAppTheme();
+  const styles = createStyles(palette);
+  const searchDisabled = disabled || value.trim() === "";
+
+  function submitSearch() {
+    if (!searchDisabled) {
+      onSearch();
+    }
+  }
+
+  let searchIcon = <Ionicons name="search-outline" size={22} color="white" />;
+  if (searching) {
+    searchIcon = <ActivityIndicator color="white" />;
+  }
+
+  let locateIcon = <Ionicons name="locate-outline" size={20} color={accent} />;
+  let locateText = "Use current location";
+  if (locating) {
+    locateIcon = <ActivityIndicator color={accent} />;
+    locateText = "Getting location...";
+  }
+
+  // show the picked location, or a hint if there are no results
+  let selectedAddress = value;
+  if (location && location.address) {
+    selectedAddress = location.address;
+  }
+
+  let locationContent = null;
+  if (location) {
+    locationContent = (
+      <View style={[styles.selectedLocation, { backgroundColor: tint }]}>
+        <View style={styles.locationAction}>
+          <Ionicons name="checkmark-circle-outline" size={20} color={dark} />
+
+          <Text style={[styles.linkText, { color: dark }]}>
+            Selected location
+          </Text>
+        </View>
+
+        {/* show the address, not coordinates */}
+        <Text style={styles.resultName}>{selectedAddress}</Text>
+
+        <Pressable
+          accessibilityRole="button"
+          onPress={onClear}
+          disabled={disabled}
+          style={styles.clearLocation}
+        >
+          <Text style={[styles.linkText, { color: dark }]}>
+            Change location
+          </Text>
+        </Pressable>
+        {onSavePlace && (
+          <Pressable
+            accessibilityRole="button"
+            disabled={disabled}
+            onPress={() => onSavePlace(value, location)}
+            style={styles.locationAction}
+          >
+            <Ionicons name="bookmark-outline" size={18} color={dark} />
+            <Text style={[styles.linkText, { color: dark }]}>
+              Save as favourite place
+            </Text>
+          </Pressable>
+        )}
+      </View>
+    );
+  } else if (results.length === 0) {
+    locationContent = (
+      <Text style={styles.helperText}>
+        Enter a place name or address and tap search.
+      </Text>
+    );
+  }
+
   return (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>{label}</Text>
 
-      {/* Location input and search button */}
+      {/* input and search button */}
       <View style={styles.locationInputRow}>
         <TextInput
           style={[styles.input, styles.locationInput]}
@@ -206,34 +311,26 @@ function LocationField({
           onChangeText={onChangeText}
           editable={!disabled}
           returnKeyType="search"
-          onSubmitEditing={() => {
-            if (!disabled && value.trim()) {
-              onSearch();
-            }
-          }}
+          onSubmitEditing={submitSearch}
         />
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Search ${label}`}
-          disabled={disabled || !value.trim()}
+          accessibilityLabel={"Search " + label}
+          disabled={searchDisabled}
           onPress={onSearch}
           style={[
             styles.searchButton,
             { backgroundColor: palette.primary },
 
-            (disabled || !value.trim()) && styles.dimmed,
+            searchDisabled && styles.dimmed,
           ]}
         >
-          {searching ? (
-            <ActivityIndicator color="white" />
-          ) : (
-            <Ionicons name="search-outline" size={22} color="white" />
-          )}
+          {searchIcon}
         </Pressable>
       </View>
 
-      {/* Use the device's GPS as the origin */}
+      {/* use gps as the origin */}
       {onCurrentLocation && (
         <Pressable
           accessibilityRole="button"
@@ -241,19 +338,15 @@ function LocationField({
           disabled={disabled}
           style={[styles.locationAction, disabled && styles.dimmed]}
         >
-          {locating ? (
-            <ActivityIndicator color={accent} />
-          ) : (
-            <Ionicons name="locate-outline" size={20} color={accent} />
-          )}
+          {locateIcon}
 
           <Text style={[styles.linkText, { color: dark }]}>
-            {locating ? "Getting location..." : "Use current location"}
+            {locateText}
           </Text>
         </Pressable>
       )}
 
-      {/* Select an existing place without making another API request. */}
+      {/* pick a saved place */}
       {savedPlaces && onSelectSavedPlace && (
         <SavedPlacePicker
           savedPlaces={savedPlaces}
@@ -265,7 +358,7 @@ function LocationField({
         />
       )}
 
-      {/* Display the search results from Photon */}
+      {/* search results */}
       {results.length > 0 && (
         <View style={styles.resultsBox}>
           <Text style={styles.resultsTitle}>Select a matching location</Text>
@@ -282,7 +375,7 @@ function LocationField({
 
               <View style={styles.flex}>
                 <Text style={styles.resultName}>
-                  {result.address || "Location match " + (index + 1)}
+                  {result.address}
                 </Text>
               </View>
 
@@ -292,57 +385,13 @@ function LocationField({
         </View>
       )}
 
-      {/* Display the location selected by the user */}
-      {location ? (
-        <View style={[styles.selectedLocation, { backgroundColor: tint }]}>
-          <View style={styles.locationAction}>
-            <Ionicons name="checkmark-circle-outline" size={20} color={dark} />
-
-            <Text style={[styles.linkText, { color: dark }]}>
-              Selected location
-            </Text>
-          </View>
-
-          {/* Display the address instead of raw coordinates */}
-          <Text style={styles.resultName}>{location.address || value}</Text>
-
-          <Pressable
-            accessibilityRole="button"
-            onPress={onClear}
-            disabled={disabled}
-            style={styles.clearLocation}
-          >
-            <Text style={[styles.linkText, { color: dark }]}>
-              Change location
-            </Text>
-          </Pressable>
-          {onSavePlace && (
-            <Pressable
-              accessibilityRole="button"
-              disabled={disabled}
-              onPress={() => onSavePlace(value, location)}
-              style={styles.locationAction}
-            >
-              <Ionicons name="bookmark-outline" size={18} color={dark} />
-              <Text style={[styles.linkText, { color: dark }]}>
-                Save as favourite place
-              </Text>
-            </Pressable>
-          )}
-        </View>
-      ) : results.length === 0 ? (
-        <Text style={styles.helperText}>
-          Enter a place name or address and tap search.
-        </Text>
-      ) : null}
+      {/* the picked location */}
+      {locationContent}
     </View>
   );
 }
 
-// saved place picker
-
-// Both From and To use the same compact picker. The built-in campuses
-// remain selectable even if the personal Firestore collection is empty.
+// dropdown of saved places and sfu campuses
 function SavedPlacePicker({
   savedPlaces,
   onSelect,
@@ -351,12 +400,16 @@ function SavedPlacePicker({
   dark,
   tint,
 }) {
-  const { palette, styles } = useThemedStyles(createStyles);
+  const palette = useAppTheme();
+  const styles = createStyles(palette);
   const [expanded, setExpanded] = useState(false);
   const [showAll, setShowAll] = useState(false);
-  const visiblePlaces = showAll
-    ? savedPlaces.items
-    : savedPlaces.items.slice(0, 4);
+
+  // only show four places unless view all is pressed
+  let visiblePlaces = savedPlaces.items.slice(0, 4);
+  if (showAll) {
+    visiblePlaces = savedPlaces.items;
+  }
 
   function choosePlace(place) {
     onSelect(place);
@@ -369,7 +422,7 @@ function SavedPlacePicker({
       <Pressable
         key={key}
         accessibilityRole="button"
-        accessibilityLabel={`Select ${place.name}, ${place.address}`}
+        accessibilityLabel={"Select " + place.name + ", " + place.address}
         disabled={disabled}
         onPress={() => choosePlace(place)}
         style={styles.placeOption}
@@ -382,6 +435,46 @@ function SavedPlacePicker({
         <Ionicons name="chevron-forward" size={16} color={palette.muted} />
       </Pressable>
     );
+  }
+
+  // pick what to show under my places
+  let placesContent;
+  if (savedPlaces.loading) {
+    placesContent = (
+      <ActivityIndicator color={accent} />
+    );
+  } else if (savedPlaces.error) {
+    placesContent = (
+      <Pressable
+        onPress={savedPlaces.retry}
+        disabled={disabled}
+        style={styles.textAction}
+      >
+        <Text style={styles.errorText}>
+          {savedPlaces.error} Tap to retry.
+        </Text>
+      </Pressable>
+    );
+  } else if (visiblePlaces.length === 0) {
+    placesContent = (
+      <Text style={styles.smallText}>
+        No personal places yet. Add one in Schedule.
+      </Text>
+    );
+  } else {
+    placesContent = visiblePlaces.map((place) =>
+      renderPlace(place, "personal-" + place.id),
+    );
+  }
+
+  let toggleIcon = "chevron-down";
+  if (expanded) {
+    toggleIcon = "chevron-up";
+  }
+
+  let showAllText = "View all my places";
+  if (showAll) {
+    showAllText = "Show fewer";
   }
 
   return (
@@ -398,7 +491,7 @@ function SavedPlacePicker({
           Choose saved place
         </Text>
         <Ionicons
-          name={expanded ? "chevron-up" : "chevron-down"}
+          name={toggleIcon}
           size={17}
           color={dark}
         />
@@ -406,27 +499,7 @@ function SavedPlacePicker({
       {expanded && (
         <View style={styles.resultsBox}>
           <Text style={styles.resultsTitle}>My places</Text>
-          {savedPlaces.loading ? (
-            <ActivityIndicator color={accent} />
-          ) : savedPlaces.error ? (
-            <Pressable
-              onPress={savedPlaces.retry}
-              disabled={disabled}
-              style={styles.textAction}
-            >
-              <Text style={styles.errorText}>
-                {savedPlaces.error} Tap to retry.
-              </Text>
-            </Pressable>
-          ) : !visiblePlaces.length ? (
-            <Text style={styles.smallText}>
-              No personal places yet. Add one in Schedule.
-            </Text>
-          ) : (
-            visiblePlaces.map((place) =>
-              renderPlace(place, "personal-" + place.id),
-            )
-          )}
+          {placesContent}
           {savedPlaces.items.length > 4 && (
             <Pressable
               onPress={() => setShowAll((value) => !value)}
@@ -434,7 +507,7 @@ function SavedPlacePicker({
               style={styles.textAction}
             >
               <Text style={[styles.linkText, { color: dark }]}>
-                {showAll ? "Show fewer" : "View all my places"}
+                {showAllText}
               </Text>
             </Pressable>
           )}
@@ -446,7 +519,7 @@ function SavedPlacePicker({
   );
 }
 
-// Display personal saved places above the weekday filter.
+// the saved places card
 function SavedPlacesPanel({
   savedPlaces,
   onAdd,
@@ -457,10 +530,89 @@ function SavedPlacesPanel({
   dark,
   tint,
 }) {
-  const { palette, styles } = useThemedStyles(createStyles);
+  const palette = useAppTheme();
+  const styles = createStyles(palette);
   const [expanded, setExpanded] = useState(true);
   const [showAll, setShowAll] = useState(false);
-  const places = showAll ? savedPlaces.items : savedPlaces.items.slice(0, 3);
+
+  // only show three places unless view all is pressed
+  let places = savedPlaces.items.slice(0, 3);
+  if (showAll) {
+    places = savedPlaces.items;
+  }
+
+  // pick what to show in the saved places list
+  let placesContent;
+  if (savedPlaces.loading) {
+    placesContent = (
+      <ActivityIndicator color={accent} />
+    );
+  } else if (savedPlaces.error) {
+    placesContent = (
+      <Pressable
+        accessibilityRole="button"
+        onPress={savedPlaces.retry}
+        disabled={disabled}
+        style={styles.textAction}
+      >
+        <Text style={styles.errorText}>
+          {savedPlaces.error} Tap to retry.
+        </Text>
+      </Pressable>
+    );
+  } else if (places.length === 0) {
+    placesContent = (
+      <Text style={styles.smallText}>
+        Add Home, Work, Gym or another regular place.
+      </Text>
+    );
+  } else {
+    placesContent = places.map((place) => (
+      <View key={place.id} style={styles.placeOption}>
+        <View style={[styles.placeIcon, { backgroundColor: tint }]}>
+          <Ionicons
+            name={placeIcon(place.category)}
+            size={21}
+            color={accent}
+          />
+        </View>
+        <View style={styles.flex}>
+          <Text style={styles.resultName}>{place.name}</Text>
+          <Text style={styles.smallText}>{place.address}</Text>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={"Edit " + place.name}
+          disabled={disabled}
+          onPress={() => onEdit(place)}
+          style={styles.iconButton}
+        >
+          <Ionicons name="create-outline" size={20} color={dark} />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={"Delete " + place.name}
+          disabled={disabled}
+          onPress={() => onDelete(place)}
+          style={styles.iconButton}
+        >
+          <Ionicons name="trash-outline" size={19} color={palette.danger} />
+        </Pressable>
+      </View>
+    ));
+  }
+
+  let toggleIcon = "chevron-down";
+  let toggleLabel = "Expand saved places";
+  if (expanded) {
+    toggleIcon = "chevron-up";
+    toggleLabel = "Collapse saved places";
+  }
+
+  let showAllText = "View all places";
+  if (showAll) {
+    showAllText = "Show fewer";
+  }
 
   return (
     <View style={styles.card}>
@@ -475,15 +627,13 @@ function SavedPlacesPanel({
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={
-            expanded ? "Collapse saved places" : "Expand saved places"
-          }
+          accessibilityLabel={toggleLabel}
           accessibilityState={{ expanded }}
           onPress={() => setExpanded((value) => !value)}
           style={styles.iconButton}
         >
           <Ionicons
-            name={expanded ? "chevron-up" : "chevron-down"}
+            name={toggleIcon}
             size={20}
             color={accent}
           />
@@ -506,58 +656,7 @@ function SavedPlacesPanel({
               Add saved place
             </Text>
           </Pressable>
-          {savedPlaces.loading ? (
-            <ActivityIndicator color={accent} />
-          ) : savedPlaces.error ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={savedPlaces.retry}
-              disabled={disabled}
-              style={styles.textAction}
-            >
-              <Text style={styles.errorText}>
-                {savedPlaces.error} Tap to retry.
-              </Text>
-            </Pressable>
-          ) : !places.length ? (
-            <Text style={styles.smallText}>
-              Add Home, Work, Gym or another regular place.
-            </Text>
-          ) : (
-            places.map((place) => (
-              <View key={place.id} style={styles.placeOption}>
-                <View style={[styles.placeIcon, { backgroundColor: tint }]}>
-                  <Ionicons
-                    name={placeIcon(place.category)}
-                    size={21}
-                    color={accent}
-                  />
-                </View>
-                <View style={styles.flex}>
-                  <Text style={styles.resultName}>{place.name}</Text>
-                  <Text style={styles.smallText}>{place.address}</Text>
-                </View>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Edit ${place.name}`}
-                  disabled={disabled}
-                  onPress={() => onEdit(place)}
-                  style={styles.iconButton}
-                >
-                  <Ionicons name="create-outline" size={20} color={dark} />
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Delete ${place.name}`}
-                  disabled={disabled}
-                  onPress={() => onDelete(place)}
-                  style={styles.iconButton}
-                >
-                  <Ionicons name="trash-outline" size={19} color={palette.danger} />
-                </Pressable>
-              </View>
-            ))
-          )}
+          {placesContent}
           {savedPlaces.items.length > 3 && (
             <Pressable
               accessibilityRole="button"
@@ -565,7 +664,7 @@ function SavedPlacesPanel({
               style={styles.textAction}
             >
               <Text style={[styles.linkText, { color: dark }]}>
-                {showAll ? "Show fewer" : "View all places"}
+                {showAllText}
               </Text>
             </Pressable>
           )}
@@ -598,15 +697,19 @@ function SavedPlacesPanel({
   );
 }
 
-// add or edit a saved place
-
-// Keep the editor's state separate from the commute form. Opening it
-// from a selected origin or destination does not clear the commute.
+// popup to add or edit a saved place
 function SavedPlaceEditor({ uid, initial, onClose, accent, dark, tint }) {
-  const { palette, styles } = useThemedStyles(createStyles);
+  const palette = useAppTheme();
+  const styles = createStyles(palette);
+
+  let initialAddress = "";
+  if (initial.location && initial.location.address) {
+    initialAddress = initial.location.address;
+  }
+
   const [name, setName] = useState(initial.name || "");
   const [category, setCategory] = useState(initial.category || "other");
-  const [query, setQuery] = useState(initial.location?.address || "");
+  const [query, setQuery] = useState(initialAddress);
   const [location, setLocation] = useState(initial.location || null);
   const [results, setResults] = useState([]);
   const [task, setTask] = useState(null);
@@ -628,9 +731,9 @@ function SavedPlaceEditor({ uid, initial, onClose, accent, dark, tint }) {
     try {
       const matches = await findPhotonLocations(query);
       setResults(matches);
-      if (!matches.length)
+      if (matches.length === 0)
         Alert.alert("Location not found", "Try a more specific address.");
-    } catch {
+    } catch (error) {
       Alert.alert("Search failed", "Check your connection and try again.");
     } finally {
       lock.current = false;
@@ -655,38 +758,27 @@ function SavedPlaceEditor({ uid, initial, onClose, accent, dark, tint }) {
       const position = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
-      const { latitude, longitude } = position.coords;
+      const latitude = position.coords.latitude;
+      const longitude = position.coords.longitude;
       if (!validCoordinates(latitude, longitude))
         throw new Error("Invalid location");
 
-      // Try the device's reverse geocoder. If no street address is
-      // available, the GPS coordinates still identify the place.
+      // try to turn the coordinates into an address
       let address = "Current location (GPS)";
       try {
-        const [match] = await Location.reverseGeocodeAsync({
+        const matches = await Location.reverseGeocodeAsync({
           latitude,
           longitude,
         });
-        if (match) {
-          address =
-            match.formattedAddress ||
-            [
-              [match.streetNumber, match.street].filter(Boolean).join(" "),
-              match.city,
-              match.region,
-              match.postalCode,
-              match.country,
-            ]
-              .filter(Boolean)
-              .join(", ") ||
-            address;
+        if (matches.length > 0) {
+          address = formatDeviceAddress(matches[0]) || address;
         }
-      } catch {
-        // GPS remains usable if reverse geocoding fails.
+      } catch (error) {
+        // gps still works if this fails
       }
       setQuery(address);
       setLocation({ latitude, longitude, address });
-    } catch {
+    } catch (error) {
       Alert.alert(
         "Location unavailable",
         "Try searching for an address instead.",
@@ -709,9 +801,16 @@ function SavedPlaceEditor({ uid, initial, onClose, accent, dark, tint }) {
     lock.current = true;
     setTask("save");
     try {
-      await savePlace(uid, { ...location, name, category }, initial.id ?? null);
+      const place = {
+        latitude: location.latitude,
+        longitude: location.longitude,
+        address: location.address,
+        name: name,
+        category: category,
+      };
+      await savePlace(uid, place, initial.id || null);
       onClose();
-    } catch {
+    } catch (error) {
       Alert.alert(
         "Save failed",
         "Could not save this place. Check your connection and Firestore rules.",
@@ -722,14 +821,42 @@ function SavedPlaceEditor({ uid, initial, onClose, accent, dark, tint }) {
     }
   }
 
+  function selectMatch(match) {
+    setLocation(match);
+    setQuery(match.address);
+    setResults([]);
+  }
+
+  function clearMatch() {
+    setLocation(null);
+    setResults([]);
+  }
+
+  // don't close while something is still running
+  function requestClose() {
+    if (!lock.current) onClose();
+  }
+
+  const saveDisabled = busy || !location || name.trim() === "";
+
+  let title = "Add saved place";
+  if (initial.id) {
+    title = "Edit saved place";
+  }
+
+  let saveIcon = <Ionicons name="checkmark-outline" size={20} color="white" />;
+  let saveText = "Save place";
+  if (task === "save") {
+    saveIcon = <ActivityIndicator color="white" />;
+    saveText = "Saving...";
+  }
+
   return (
     <Modal
       visible
       animationType={palette.powerSaving ? "none" : "slide"}
       presentationStyle="pageSheet"
-      onRequestClose={() => {
-        if (!lock.current) onClose();
-      }}
+      onRequestClose={requestClose}
     >
       <KeyboardAvoidingView
         style={styles.placeModal}
@@ -742,7 +869,7 @@ function SavedPlaceEditor({ uid, initial, onClose, accent, dark, tint }) {
           <View style={styles.card}>
             <View style={styles.rowBetween}>
               <Text accessibilityRole="header" style={styles.sectionTitle}>
-                {initial.id ? "Edit saved place" : "Add saved place"}
+                {title}
               </Text>
               <Pressable
                 accessibilityRole="button"
@@ -766,6 +893,11 @@ function SavedPlaceEditor({ uid, initial, onClose, accent, dark, tint }) {
             <View style={styles.placeCategoryRow}>
               {PLACE_CATEGORIES.map((item) => {
                 const selected = category === item.id;
+                let iconColor = palette.muted;
+                if (selected) {
+                  iconColor = dark;
+                }
+
                 return (
                   <Pressable
                     key={item.id}
@@ -784,7 +916,7 @@ function SavedPlaceEditor({ uid, initial, onClose, accent, dark, tint }) {
                     <Ionicons
                       name={item.icon}
                       size={20}
-                      color={selected ? dark : palette.muted}
+                      color={iconColor}
                     />
                     <Text style={[styles.dayText, selected && { color: dark }]}>
                       {item.label}
@@ -804,15 +936,8 @@ function SavedPlaceEditor({ uid, initial, onClose, accent, dark, tint }) {
               locating={task === "gps"}
               disabled={busy}
               onSearch={search}
-              onSelect={(match) => {
-                setLocation(match);
-                setQuery(match.address);
-                setResults([]);
-              }}
-              onClear={() => {
-                setLocation(null);
-                setResults([]);
-              }}
+              onSelect={selectMatch}
+              onClear={clearMatch}
               onCurrentLocation={locate}
               accent={accent}
               dark={dark}
@@ -832,20 +957,16 @@ function SavedPlaceEditor({ uid, initial, onClose, accent, dark, tint }) {
             <Pressable
               accessibilityRole="button"
               onPress={save}
-              disabled={busy || !location || !name.trim()}
+              disabled={saveDisabled}
               style={[
                 styles.primaryButton,
                 { backgroundColor: palette.primary },
-                (busy || !location || !name.trim()) && styles.dimmed,
+                saveDisabled && styles.dimmed,
               ]}
             >
-              {task === "save" ? (
-                <ActivityIndicator color="white" />
-              ) : (
-                <Ionicons name="checkmark-outline" size={20} color="white" />
-              )}
+              {saveIcon}
               <Text style={styles.primaryText}>
-                {task === "save" ? "Saving..." : "Save place"}
+                {saveText}
               </Text>
             </Pressable>
           </View>
@@ -855,21 +976,22 @@ function SavedPlaceEditor({ uid, initial, onClose, accent, dark, tint }) {
   );
 }
 
-// boarding stop input field
-
-// Split the routes stored in the bundled GTFS lookup file.
+// get the list of routes for a stop
 function getStopRoutes(stop) {
-  return [
-    ...new Set(
-      (stop?.routes || "")
-        .split(",")
-        .map((route) => route.trim())
-        .filter(Boolean),
-    ),
-  ];
+  const routes = [];
+  if (!stop || !stop.routes) return routes;
+
+  const parts = stop.routes.split(",");
+  for (let i = 0; i < parts.length; i++) {
+    const route = parts[i].trim();
+    if (route && !routes.includes(route)) {
+      routes.push(route);
+    }
+  }
+  return routes;
 }
 
-// Find nearby stops from the selected origin, or search by stop number.
+// pick a boarding stop and route
 function BoardingStopField({
   originLocation,
   stopNumber,
@@ -883,7 +1005,8 @@ function BoardingStopField({
   tint,
   savedStops,
 }) {
-  const { palette, styles } = useThemedStyles(createStyles);
+  const palette = useAppTheme();
+  const styles = createStyles(palette);
   const [stopSearch, setStopSearch] = useState("");
   const [showAllStops, setShowAllStops] = useState(false);
   const [showAllSaved, setShowAllSaved] = useState(false);
@@ -892,19 +1015,29 @@ function BoardingStopField({
   const selectedFavourite = savedStops.items.find(
     (stop) => stop.ref === stopNumber,
   );
-  const visibleSaved = showAllSaved
-    ? savedStops.items
-    : savedStops.items.slice(0, 4);
 
-  // Recalculate nearby stops only when the origin coordinates change.
-  const latitude = originLocation?.latitude;
-  const longitude = originLocation?.longitude;
-  const nearbyStops = useMemo(() => {
-    if (!validCoordinates(latitude, longitude)) return [];
-    return getNearbyTranslinkStops(latitude, longitude);
-  }, [latitude, longitude]);
+  let visibleSaved = savedStops.items.slice(0, 4);
+  if (showAllSaved) {
+    visibleSaved = savedStops.items;
+  }
 
-  const visibleStops = showAllStops ? nearbyStops : nearbyStops.slice(0, 6);
+  // find stops near the origin
+  let latitude = null;
+  let longitude = null;
+  if (originLocation) {
+    latitude = originLocation.latitude;
+    longitude = originLocation.longitude;
+  }
+
+  let nearbyStops = [];
+  if (validCoordinates(latitude, longitude)) {
+    nearbyStops = getNearbyTranslinkStops(latitude, longitude);
+  }
+
+  let visibleStops = nearbyStops.slice(0, 6);
+  if (showAllStops) {
+    visibleStops = nearbyStops;
+  }
 
   function findStop() {
     const stop = getTranslinkStop(stopSearch);
@@ -919,6 +1052,313 @@ function BoardingStopField({
     setStopSearch("");
   }
 
+  function removeStop() {
+    onClear();
+    setStopSearch("");
+  }
+
+  function chooseSavedStop(stop) {
+    const official = getTranslinkStop(stop.ref);
+    if (official) onSelect(official);
+  }
+
+  const findDisabled = disabled || stopSearch.trim() === "";
+  const hasStopNumber = stopNumber !== "";
+  const routeMissing =
+    preferredRoute !== "" && !routes.includes(preferredRoute);
+
+  const routeChoices = [""];
+  for (let i = 0; i < routes.length; i++) {
+    routeChoices.push(routes[i]);
+  }
+
+  let hasFavouriteName = false;
+  if (selectedFavourite) {
+    hasFavouriteName = Boolean(selectedFavourite.customName);
+  }
+
+  let savedToggleText = "Show all " + savedStops.items.length + " saved stops";
+  if (showAllSaved) {
+    savedToggleText = "Show fewer saved stops";
+  }
+
+  // my saved stops list
+  let savedContent;
+  if (savedStops.loading) {
+    savedContent = (
+      <ActivityIndicator
+        color={accent}
+        accessibilityLabel="Loading saved stops"
+      />
+    );
+  } else if (savedStops.error) {
+    savedContent = (
+      <View style={styles.field}>
+        <Text style={styles.errorText}>{savedStops.error}</Text>
+        <Pressable
+          accessibilityRole="button"
+          disabled={disabled}
+          onPress={savedStops.retry}
+        >
+          <Text style={[styles.linkText, { color: dark }]}>
+            Try again
+          </Text>
+        </Pressable>
+      </View>
+    );
+  } else if (savedStops.items.length === 0) {
+    savedContent = (
+      <Text style={styles.helperText}>
+        Save a bus stop on Map and it will appear here.
+      </Text>
+    );
+  } else {
+    savedContent = (
+      <>
+        <View style={styles.resultsBox}>
+          {visibleSaved.map((stop, index) => {
+            const stopDisabled = disabled || !stop.available;
+            const hasCustomName = Boolean(stop.customName);
+            const hasDescription = Boolean(stop.description);
+            let savedName = "Saved stop";
+            if (stop.customName) {
+              savedName = stop.customName;
+            } else if (stop.name) {
+              savedName = stop.name;
+            }
+
+            let routesText = "Unavailable";
+            if (stop.routes) {
+              routesText = stop.routes;
+            }
+
+            return (
+              <Pressable
+                key={stop.id}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: stopDisabled }}
+                disabled={stopDisabled}
+                onPress={() => chooseSavedStop(stop)}
+                style={[
+                  styles.resultRow,
+                  index > 0 && styles.resultDivider,
+                  !stop.available && styles.dimmed,
+                ]}
+              >
+                <Ionicons name="star-outline" size={20} color={accent} />
+                <View style={styles.flex}>
+                  <Text style={styles.resultName}>{savedName}</Text>
+                  {hasCustomName && (
+                    <Text style={styles.smallText}>{stop.name}</Text>
+                  )}
+                  <Text style={styles.smallText}>
+                    Stop #{stop.ref} · Routes: {routesText}
+                  </Text>
+                  {hasDescription && (
+                    <Text style={styles.smallText}>{stop.description}</Text>
+                  )}
+                  {!stop.available && (
+                    <Text style={styles.errorText}>
+                      No longer in the TransLink lookup.
+                    </Text>
+                  )}
+                </View>
+                <Ionicons
+                  name="chevron-forward"
+                  size={17}
+                  color={palette.muted}
+                />
+              </Pressable>
+            );
+          })}
+        </View>
+        {savedStops.items.length > 4 && (
+          <Pressable
+            accessibilityRole="button"
+            disabled={disabled}
+            onPress={() => setShowAllSaved((value) => !value)}
+            style={styles.clearLocation}
+          >
+            <Text style={[styles.linkText, { color: dark }]}>
+              {savedToggleText}
+            </Text>
+          </Pressable>
+        )}
+      </>
+    );
+  }
+
+  let nearbyToggleText = "Show all " + nearbyStops.length + " nearby stops";
+  if (showAllStops) {
+    nearbyToggleText = "Show fewer stops";
+  }
+
+  // stops near the origin
+  let nearbyList;
+  if (visibleStops.length === 0) {
+    nearbyList = (
+      <Text style={styles.helperText}>
+        No stops nearby. Choose a saved stop or enter a stop number.
+      </Text>
+    );
+  } else {
+    nearbyList = (
+      <View style={styles.resultsBox}>
+        {visibleStops.map((stop, index) => (
+          <Pressable
+            key={stop.ref}
+            accessibilityRole="button"
+            disabled={disabled}
+            onPress={() => onSelect(stop)}
+            style={[
+              styles.resultRow,
+              index > 0 && styles.resultDivider,
+            ]}
+          >
+            <Ionicons name="bus-outline" size={20} color={accent} />
+            <View style={styles.flex}>
+              <Text style={styles.resultName}>{stop.name}</Text>
+              <Text style={styles.smallText}>
+                #{stop.ref} · {Math.round(stop.distance)} m away
+              </Text>
+              <Text style={styles.smallText}>
+                Routes: {stop.routes}
+              </Text>
+            </View>
+            <Ionicons
+              name="chevron-forward"
+              size={17}
+              color={palette.muted}
+            />
+          </Pressable>
+        ))}
+      </View>
+    );
+  }
+
+  let nearbyContent;
+  if (validCoordinates(latitude, longitude)) {
+    nearbyContent = (
+      <>
+        <Text style={styles.fieldLabel}>Nearby stops within 500 m</Text>
+        {nearbyList}
+        {nearbyStops.length > 6 && (
+          <Pressable
+            accessibilityRole="button"
+            disabled={disabled}
+            onPress={() => setShowAllStops((value) => !value)}
+            style={styles.clearLocation}
+          >
+            <Text style={[styles.linkText, { color: dark }]}>
+              {nearbyToggleText}
+            </Text>
+          </Pressable>
+        )}
+      </>
+    );
+  } else {
+    nearbyContent = (
+      <Text style={styles.helperText}>
+        Link your origin above to see nearby stops. Saved stops and stop-number
+        search work without a linked origin.
+      </Text>
+    );
+  }
+
+  // the picked stop, or the ways to find one
+  let stopContent;
+  if (selectedStop) {
+    stopContent = (
+      <View style={[styles.selectedLocation, { backgroundColor: tint }]}>
+        <View style={styles.routeRow}>
+          <Ionicons name="bus-outline" size={22} color={accent} />
+          <View style={styles.flex}>
+            {hasFavouriteName && (
+              <Text style={[styles.resultName, { color: dark }]}>
+                {selectedFavourite.customName}
+              </Text>
+            )}
+            <Text style={styles.resultName}>{selectedStop.name}</Text>
+            <Text style={styles.smallText}>Stop #{selectedStop.ref}</Text>
+            <Text style={styles.smallText}>
+              Routes: {selectedStop.routes}
+            </Text>
+          </View>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          disabled={disabled}
+          onPress={removeStop}
+          style={styles.clearLocation}
+        >
+          <Text style={[styles.linkText, { color: dark }]}>
+            Change or remove stop
+          </Text>
+        </Pressable>
+      </View>
+    );
+  } else {
+    stopContent = (
+      <>
+        {/* an old stop number might not exist anymore */}
+        {hasStopNumber && (
+          <View style={styles.field}>
+            <Text style={styles.errorText}>
+              Saved stop #{stopNumber} is no longer in the stop list.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              disabled={disabled}
+              onPress={onClear}
+            >
+              <Text style={[styles.linkText, { color: dark }]}>
+                Remove saved stop
+              </Text>
+            </Pressable>
+          </View>
+        )}
+        {/* stops saved on the map screen */}
+        <View style={styles.locationAction}>
+          <Ionicons name="star-outline" size={19} color={accent} />
+          <Text style={styles.fieldLabel}>My saved stops</Text>
+        </View>
+        {savedContent}
+
+        {/* search by stop number */}
+        <Text style={styles.fieldLabel}>Search by stop number</Text>
+        <View style={styles.locationInputRow}>
+          <TextInput
+            style={[styles.input, styles.locationInput]}
+            placeholder="Stop number (e.g. 59314)"
+            placeholderTextColor={palette.placeholder}
+            keyboardAppearance={palette.powerSaving ? "dark" : "light"}
+            accessibilityLabel="Public bus stop number"
+            keyboardType="number-pad"
+            value={stopSearch}
+            onChangeText={setStopSearch}
+            editable={!disabled}
+            onSubmitEditing={findStop}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Find stop by number"
+            disabled={findDisabled}
+            onPress={findStop}
+            style={[
+              styles.searchButton,
+              { backgroundColor: palette.primary },
+              findDisabled && styles.dimmed,
+            ]}
+          >
+            <Ionicons name="search-outline" size={22} color="white" />
+          </Pressable>
+        </View>
+
+        {nearbyContent}
+      </>
+    );
+  }
+
   return (
     <View style={styles.boardingSection}>
       <View style={styles.rowBetween}>
@@ -930,258 +1370,26 @@ function BoardingStopField({
         transfer station.
       </Text>
 
-      {/* Display the currently selected boarding stop. */}
-      {selectedStop ? (
-        <View style={[styles.selectedLocation, { backgroundColor: tint }]}>
-          <View style={styles.routeRow}>
-            <Ionicons name="bus-outline" size={22} color={accent} />
-            <View style={styles.flex}>
-              {!!selectedFavourite?.customName && (
-                <Text style={[styles.resultName, { color: dark }]}>
-                  {selectedFavourite.customName}
-                </Text>
-              )}
-              <Text style={styles.resultName}>{selectedStop.name}</Text>
-              <Text style={styles.smallText}>Stop #{selectedStop.ref}</Text>
-              <Text style={styles.smallText}>
-                Routes: {selectedStop.routes}
-              </Text>
-            </View>
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            disabled={disabled}
-            onPress={() => {
-              onClear();
-              setStopSearch("");
-            }}
-            style={styles.clearLocation}
-          >
-            <Text style={[styles.linkText, { color: dark }]}>
-              Change or remove stop
-            </Text>
-          </Pressable>
-        </View>
-      ) : (
-        <>
-          {/* Older saved stop numbers may disappear from updated GTFS data. */}
-          {!!stopNumber && (
-            <View style={styles.field}>
-              <Text style={styles.errorText}>
-                Saved stop #{stopNumber} is no longer in the stop list.
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                disabled={disabled}
-                onPress={onClear}
-              >
-                <Text style={[styles.linkText, { color: dark }]}>
-                  Remove saved stop
-                </Text>
-              </Pressable>
-            </View>
-          )}
-          {/* Saved stops from MapScreen (not limited to the origin radius). */}
-          <View style={styles.locationAction}>
-            <Ionicons name="star-outline" size={19} color={accent} />
-            <Text style={styles.fieldLabel}>My saved stops</Text>
-          </View>
-          {savedStops.loading ? (
-            <ActivityIndicator
-              color={accent}
-              accessibilityLabel="Loading saved stops"
-            />
-          ) : savedStops.error ? (
-            <View style={styles.field}>
-              <Text style={styles.errorText}>{savedStops.error}</Text>
-              <Pressable
-                accessibilityRole="button"
-                disabled={disabled}
-                onPress={savedStops.retry}
-              >
-                <Text style={[styles.linkText, { color: dark }]}>
-                  Try again
-                </Text>
-              </Pressable>
-            </View>
-          ) : savedStops.items.length === 0 ? (
-            <Text style={styles.helperText}>
-              Save a bus stop on Map and it will appear here.
-            </Text>
-          ) : (
-            <>
-              <View style={styles.resultsBox}>
-                {visibleSaved.map((stop, index) => (
-                  <Pressable
-                    key={stop.id}
-                    accessibilityRole="button"
-                    accessibilityState={{
-                      disabled: disabled || !stop.available,
-                    }}
-                    disabled={disabled || !stop.available}
-                    onPress={() => {
-                      const official = getTranslinkStop(stop.ref);
-                      if (official) onSelect(official);
-                    }}
-                    style={[
-                      styles.resultRow,
-                      index > 0 && styles.resultDivider,
-                      !stop.available && styles.dimmed,
-                    ]}
-                  >
-                    <Ionicons name="star-outline" size={20} color={accent} />
-                    <View style={styles.flex}>
-                      <Text style={styles.resultName}>
-                        {stop.customName || stop.name || "Saved stop"}
-                      </Text>
-                      {!!stop.customName && (
-                        <Text style={styles.smallText}>{stop.name}</Text>
-                      )}
-                      <Text style={styles.smallText}>
-                        Stop #{stop.ref} · Routes:{" "}
-                        {stop.routes || "Unavailable"}
-                      </Text>
-                      {!!stop.description && (
-                        <Text style={styles.smallText}>{stop.description}</Text>
-                      )}
-                      {!stop.available && (
-                        <Text style={styles.errorText}>
-                          No longer in the TransLink lookup.
-                        </Text>
-                      )}
-                    </View>
-                    <Ionicons
-                      name="chevron-forward"
-                      size={17}
-                      color={palette.muted}
-                    />
-                  </Pressable>
-                ))}
-              </View>
-              {savedStops.items.length > 4 && (
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={disabled}
-                  onPress={() => setShowAllSaved((value) => !value)}
-                  style={styles.clearLocation}
-                >
-                  <Text style={[styles.linkText, { color: dark }]}>
-                    {showAllSaved
-                      ? "Show fewer saved stops"
-                      : `Show all ${savedStops.items.length} saved stops`}
-                  </Text>
-                </Pressable>
-              )}
-            </>
-          )}
+      {stopContent}
 
-          {/* Search the local lookup file by public stop number. */}
-          <Text style={styles.fieldLabel}>Search by stop number</Text>
-          <View style={styles.locationInputRow}>
-            <TextInput
-              style={[styles.input, styles.locationInput]}
-              placeholder="Stop number (e.g. 59314)"
-              placeholderTextColor={palette.placeholder}
-              keyboardAppearance={palette.powerSaving ? "dark" : "light"}
-              accessibilityLabel="Public bus stop number"
-              keyboardType="number-pad"
-              value={stopSearch}
-              onChangeText={setStopSearch}
-              editable={!disabled}
-              onSubmitEditing={findStop}
-            />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Find stop by number"
-              disabled={disabled || !stopSearch.trim()}
-              onPress={findStop}
-              style={[
-                styles.searchButton,
-                { backgroundColor: palette.primary },
-                (disabled || !stopSearch.trim()) && styles.dimmed,
-              ]}
-            >
-              <Ionicons name="search-outline" size={22} color="white" />
-            </Pressable>
-          </View>
-
-          {/* Suggest bus stops within 500 metres of the linked origin. */}
-          {validCoordinates(latitude, longitude) ? (
-            <>
-              <Text style={styles.fieldLabel}>Nearby stops within 500 m</Text>
-              {visibleStops.length === 0 ? (
-                <Text style={styles.helperText}>
-                  No stops nearby. Choose a saved stop or enter a stop number.
-                </Text>
-              ) : (
-                <View style={styles.resultsBox}>
-                  {visibleStops.map((stop, index) => (
-                    <Pressable
-                      key={stop.ref}
-                      accessibilityRole="button"
-                      disabled={disabled}
-                      onPress={() => onSelect(stop)}
-                      style={[
-                        styles.resultRow,
-                        index > 0 && styles.resultDivider,
-                      ]}
-                    >
-                      <Ionicons name="bus-outline" size={20} color={accent} />
-                      <View style={styles.flex}>
-                        <Text style={styles.resultName}>{stop.name}</Text>
-                        <Text style={styles.smallText}>
-                          #{stop.ref} · {Math.round(stop.distance)} m away
-                        </Text>
-                        <Text style={styles.smallText}>
-                          Routes: {stop.routes}
-                        </Text>
-                      </View>
-                      <Ionicons
-                        name="chevron-forward"
-                        size={17}
-                        color={palette.muted}
-                      />
-                    </Pressable>
-                  ))}
-                </View>
-              )}
-              {nearbyStops.length > 6 && (
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={disabled}
-                  onPress={() => setShowAllStops((value) => !value)}
-                  style={styles.clearLocation}
-                >
-                  <Text style={[styles.linkText, { color: dark }]}>
-                    {showAllStops
-                      ? "Show fewer stops"
-                      : `Show all ${nearbyStops.length} nearby stops`}
-                  </Text>
-                </Pressable>
-              )}
-            </>
-          ) : (
-            <Text style={styles.helperText}>
-              Link your origin above to see nearby stops. Saved stops and
-              stop-number search work without a linked origin.
-            </Text>
-          )}
-        </>
-      )}
-
-      {/* Only show routes that serve the selected stop. */}
+      {/* only show routes for this stop */}
       {selectedStop && (
         <>
           <Text style={styles.fieldLabel}>Preferred bus route</Text>
-          {!!preferredRoute && !routes.includes(preferredRoute) && (
+          {routeMissing && (
             <Text style={styles.errorText}>
               This route is no longer listed for the stop. Select another route
               or Any route.
             </Text>
           )}
           <View style={styles.routeOptions}>
-            {["", ...routes].map((route) => {
+            {routeChoices.map((route) => {
               const selected = preferredRoute === route;
+              let routeText = "Any route";
+              if (route !== "") {
+                routeText = route;
+              }
+
               return (
                 <Pressable
                   key={route || "any"}
@@ -1200,7 +1408,7 @@ function BoardingStopField({
                   <Text
                     style={[styles.dayText, selected && styles.selectedText]}
                   >
-                    {route || "Any route"}
+                    {routeText}
                   </Text>
                 </Pressable>
               );
@@ -1221,29 +1429,28 @@ function BoardingStopField({
   );
 }
 
-// schedule screen
-
-export default function ScheduleScreen({ color, preferences = defaultPreferences }) {
-  const { palette, styles } = useThemedStyles(createStyles);
+export default function ScheduleScreen({ preferences = defaultPreferences }) {
+  const palette = useAppTheme();
+  const styles = createStyles(palette);
   const scrollRef = useRef(null);
 
-  const uid = firebase_auth.currentUser?.uid;
+  const user = firebase_auth.currentUser;
+  const uid = user ? user.uid : null;
 
-  // Read the same personal favourites collection used by MapScreen.
+  // saved stops and places
   const savedStops = useSavedStops(uid);
   const savedPlaces = useSavedPlaces(uid);
 
-  // A separate editor state prevents saved-place changes from affecting
-  // an unsaved commute. null means the editor is closed.
+  // null means the place editor is closed
   const [placeEditor, setPlaceEditor] = useState(null);
   const [deletingPlace, setDeletingPlace] = useState(false);
   const placeDeleteLock = useRef(false);
 
-  const { accent, dark, tint } = palette;
+  const accent = palette.accent;
+  const dark = palette.dark;
+  const tint = palette.tint;
 
-// state management
-
-  // Form state
+  // form inputs
   const [formOpen, setFormOpen] = useState(false);
 
   const [name, setName] = useState("");
@@ -1255,33 +1462,32 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
 
   const [editingId, setEditingId] = useState(null);
 
-  // Geographic location state
+  // coordinates for from and to
   const [originLocation, setOriginLocation] = useState(null);
 
   const [destinationLocation, setDestinationLocation] = useState(null);
 
-  // Store the search results and which input they belong to.
+  // search results and which input they are for
   const [locationResults, setLocationResults] = useState({
     field: null,
     items: [],
   });
 
-  // Track whether a location search or GPS request is running.
+  // which location search is running
   const [locationTask, setLocationTask] = useState(null);
 
-  // Optional transit information for the planned commute.
+  // optional boarding stop and route
   const [boardingStopNumber, setBoardingStopNumber] = useState("");
   const [preferredRoute, setPreferredRoute] = useState("");
 
-  // Firestore state
+  // data from firestore
   const [commutes, setCommutes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [error, setError] = useState("");
 
-  // Weekday filtering
-  // null means all days are displayed.
+  // null means show all days
   const [filterDay, setFilterDay] = useState(null);
 
   const busy =
@@ -1291,9 +1497,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     deletingPlace ||
     placeEditor !== null;
 
-// commutes from firestore
-
-  const loadCommutes = useCallback(async () => {
+  async function loadCommutes() {
     setLoading(true);
     setError("");
 
@@ -1305,16 +1509,16 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     }
 
     try {
-      // Retrieve the signed-in user's commute collection.
+      // get the user's saved commutes
       const snapshot = await getDocs(collection(db, "users", uid, "commutes"));
 
-      // Convert Firestore documents into JavaScript objects.
+      // turn the documents into an array
       const list = snapshot.docs.map((item) => ({
         id: item.id,
         ...item.data(),
       }));
 
-      // Sort commutes by departure time.
+      // sort by departure time
       list.sort((a, b) => (a.time || "").localeCompare(b.time || ""));
 
       setCommutes(list);
@@ -1325,13 +1529,13 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     } finally {
       setLoading(false);
     }
-  }, [uid]);
+  }
 
-  // Reload saved commutes whenever Schedule becomes active.
+  // reload commutes when the screen opens
   useFocusEffect(
     useCallback(() => {
       loadCommutes();
-    }, [loadCommutes]),
+    }, [uid]),
   );
 
   function clearLocationResults() {
@@ -1341,7 +1545,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     });
   }
 
-  // Reset all form inputs.
+  // reset the form
   function clearForm() {
     setName("");
     setOrigin("");
@@ -1359,108 +1563,122 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     setEditingId(null);
   }
 
-  // Close the add/edit form.
+  // close the form
   function closeForm() {
     clearForm();
     setFormOpen(false);
   }
 
-  // Open the form for a new commute.
+  function scrollToTop() {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTo({ y: 0, animated: true });
+    }
+  }
+
+  // open the form for a new commute
   function openForm() {
     clearForm();
 
-    // Automatically select the filtered weekday.
+    // start with the filtered day selected
     if (filterDay !== null) {
       setDays([filterDay]);
     }
 
     setFormOpen(true);
 
-    scrollRef.current?.scrollTo({
-      y: 0,
-      animated: true,
-    });
+    scrollToTop();
   }
 
-  // Select or deselect a weekday.
+  // select or unselect a day
   function toggleDay(id) {
-    setDays((current) =>
-      current.includes(id)
-        ? current.filter((day) => day !== id)
-        : [...current, id],
-    );
+    if (days.includes(id)) {
+      setDays(days.filter((day) => day !== id));
+    } else {
+      setDays([...days, id]);
+    }
   }
-
-// saved place editor
 
   function openPlaceEditor(place = null) {
     if (busy || !uid) return;
-    setPlaceEditor(
-      place
-        ? {
-            id: place.id,
-            name: place.name,
-            category: place.category,
-            location: {
-              latitude: place.latitude,
-              longitude: place.longitude,
-              address: place.address,
-            },
-          }
-        : { id: null, name: "", category: "other", location: null },
-    );
+
+    if (!place) {
+      setPlaceEditor({ id: null, name: "", category: "other", location: null });
+      return;
+    }
+
+    setPlaceEditor({
+      id: place.id,
+      name: place.name,
+      category: place.category,
+      location: {
+        latitude: place.latitude,
+        longitude: place.longitude,
+        address: place.address,
+      },
+    });
   }
 
-  // Open the editor from a location already selected in the commute form.
+  // save a location picked in the commute form
   function saveSelectedPlace(label, location) {
     if (busy || !uid || !location) return;
-    const suggestedCategory = PLACE_CATEGORIES.find(
-      (item) => item.label.toLowerCase() === label.trim().toLowerCase(),
-    )?.id;
+
+    // guess the category from the label, like "Home"
+    let category = "other";
+    for (let i = 0; i < PLACE_CATEGORIES.length; i++) {
+      const item = PLACE_CATEGORIES[i];
+      if (item.label.toLowerCase() === label.trim().toLowerCase()) {
+        category = item.id;
+      }
+    }
+
+    const placeName = label.trim() || location.address || "";
+
     setPlaceEditor({
       id: null,
-      name: (label.trim() || location.address || "").slice(0, 60),
-      category: suggestedCategory || "other",
+      name: placeName.slice(0, 60),
+      category: category,
       location: {
-        ...location,
+        latitude: location.latitude,
+        longitude: location.longitude,
         address: location.address || "Current location (GPS)",
       },
     });
+  }
+
+  async function deletePlace(id) {
+    if (placeDeleteLock.current) return;
+    placeDeleteLock.current = true;
+    setDeletingPlace(true);
+    try {
+      await removePlace(uid, id);
+    } catch (error) {
+      Alert.alert(
+        "Delete failed",
+        "Could not remove this saved place. Try again.",
+      );
+    } finally {
+      placeDeleteLock.current = false;
+      setDeletingPlace(false);
+    }
   }
 
   function confirmDeletePlace(place) {
     if (busy || !uid) return;
     Alert.alert(
       "Delete saved place",
-      `Remove "${place.name}"? Existing commutes will not change.`,
+      "Remove " + place.name + "? Existing commutes will not change.",
       [
         { text: "Cancel", style: "cancel" },
         {
           text: "Delete",
           style: "destructive",
-          onPress: async () => {
-            if (placeDeleteLock.current) return;
-            placeDeleteLock.current = true;
-            setDeletingPlace(true);
-            try {
-              await removePlace(uid, place.id);
-            } catch {
-              Alert.alert(
-                "Delete failed",
-                "Could not remove this saved place. Try again.",
-              );
-            } finally {
-              placeDeleteLock.current = false;
-              setDeletingPlace(false);
-            }
-          },
+          onPress: () => deletePlace(place.id),
         },
       ],
     );
   }
 
-  // Copy a saved place into the commute. Do not store a dependency on
-  // the place's document ID; edits and deletes will not alter old trips.
+  // copy a saved place into the commute
   function selectSavedPlace(field, place) {
     if (busy || !validCoordinates(place.latitude, place.longitude)) return;
     const location = {
@@ -1470,10 +1688,11 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     };
     if (field === "origin") {
       setOrigin(place.name);
-      // A different origin may require a different boarding stop.
+      // a new origin may need a new boarding stop
       if (
-        originLocation?.latitude !== location.latitude ||
-        originLocation?.longitude !== location.longitude
+        !originLocation ||
+        originLocation.latitude !== location.latitude ||
+        originLocation.longitude !== location.longitude
       ) {
         clearBoardingStop();
       }
@@ -1485,35 +1704,34 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     clearLocationResults();
   }
 
-  // Remove a boarding stop and its preferred route together.
+  // clear the stop and route together
   function clearBoardingStop() {
     setBoardingStopNumber("");
     setPreferredRoute("");
   }
 
-  // A new stop may offer a different set of routes.
+  // a new stop has different routes
   function selectBoardingStop(stop) {
     setBoardingStopNumber(stop.ref);
     setPreferredRoute("");
   }
 
-  // Clear the old coordinates when the origin text changes.
+  // clear old coordinates when the origin changes
   function changeOrigin(text) {
     setOrigin(text);
     setOriginLocation(null);
-    // Ask the user to select a stop again if the origin changes.
     clearBoardingStop();
     clearLocationResults();
   }
 
-  // Clear the old coordinates when the destination changes.
+  // clear old coordinates when the destination changes
   function changeDestination(text) {
     setDestination(text);
     setDestinationLocation(null);
     clearLocationResults();
   }
 
-  // Store the location selected by the user.
+  // save the picked location
   function selectLocation(field, location) {
     if (field === "origin") {
       setOriginLocation(location);
@@ -1525,7 +1743,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     clearLocationResults();
   }
 
-  // Remove the linked location without deleting the text.
+  // remove the location but keep the text
   function clearLinkedLocation(field) {
     if (field === "origin") {
       setOriginLocation(null);
@@ -1537,13 +1755,13 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     clearLocationResults();
   }
 
-// location search
-
-  // Search for a place name or address using
-  // Photon and OpenStreetMap data.
+  // search for a place or address
   async function searchLocation(field) {
     if (busy) return;
-    const query = field === "origin" ? origin.trim() : destination.trim();
+    let query = destination.trim();
+    if (field === "origin") {
+      query = origin.trim();
+    }
     if (!query) {
       Alert.alert("Enter a location", "Enter a place name or address first.");
       return;
@@ -1553,14 +1771,14 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     clearLinkedLocation(field);
     try {
       const results = await findPhotonLocations(query);
-      if (!results.length) {
+      if (results.length === 0) {
         Alert.alert(
           "Location not found",
           "Try entering the full place name or street address.",
         );
         return;
       }
-      setLocationResults({ field, items: results });
+      setLocationResults({ field: field, items: results });
     } catch (err) {
       console.log("Location search failed:", err.message);
       Alert.alert(
@@ -1572,10 +1790,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     }
   }
 
-// current location
-
-  // Expo Location is still used to access native GPS.
-  // Photon is only used for manual location searches.
+  // use gps for the origin
   async function useCurrentLocation() {
     if (busy) return;
 
@@ -1583,7 +1798,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     clearLocationResults();
 
     try {
-      // Request permission to access the device location.
+      // ask for location permission
       const { status } = await Location.requestForegroundPermissionsAsync();
 
       if (status !== "granted") {
@@ -1595,7 +1810,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
         return;
       }
 
-      // Retrieve the device's current GPS coordinates.
+      // get the current coordinates
       const location = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
@@ -1608,12 +1823,11 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
         throw new Error("Invalid location coordinates.");
       }
 
-      // Keep the existing label, such as Home.
-      // If the input is empty, use Current location.
+      // keep the label if there is one
       setOrigin(origin.trim() || "Current location");
       clearBoardingStop();
 
-      // Store the GPS coordinates in React state.
+      // save the coordinates
       setOriginLocation({
         latitude: latitude,
         longitude: longitude,
@@ -1631,19 +1845,18 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     }
   }
 
-  //create and update commutes
-
+  // check the form before saving
   async function saveCommute() {
     if (busy || loading) return;
 
-    // Check whether the user is authenticated.
+    // make sure the user is signed in
     if (!uid) {
       Alert.alert("Sign in required", "Please sign in first.");
 
       return;
     }
 
-    // Validate required text fields.
+    // check the required fields
     if (!name.trim() || !origin.trim() || !destination.trim()) {
       Alert.alert(
         "Missing information",
@@ -1653,21 +1866,21 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
       return;
     }
 
-    // Validate the 24-hour time format.
+    // time has to be in 24 hour HH:MM format
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time.trim())) {
       Alert.alert("Invalid time", "Use 24-hour time, such as 08:30 or 17:15.");
 
       return;
     }
 
-    // At least one weekday must be selected.
+    // need at least one day
     if (days.length === 0) {
       Alert.alert("Select days", "Choose at least one day.");
 
       return;
     }
 
-    // Verify the optional stop and route against the bundled GTFS data.
+    // check the stop and route are real
     const boardingStop = getTranslinkStop(boardingStopNumber);
     if (boardingStopNumber && !boardingStop) {
       Alert.alert(
@@ -1687,9 +1900,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
       return;
     }
 
-    // A text-only commute can still be saved.
-    // Destination coordinates will be needed
-    // for destination-specific weather later.
+    // warn if the destination has no coordinates
     if (!destinationLocation) {
       Alert.alert(
         "Destination not linked",
@@ -1712,66 +1923,83 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     await writeCommute();
   }
 
-  // Write the validated commute into Firestore.
+  // save the commute to firestore
   async function writeCommute() {
     if (!uid || busy || loading) return;
 
     const boardingStop = getTranslinkStop(boardingStopNumber);
 
-    // Prepare the commute document.
-    // Keep the existing fields for HomeScreen.
+    // empty values for anything that wasn't picked
+    let originLatitude = null;
+    let originLongitude = null;
+    let originAddress = "";
+    if (originLocation) {
+      originLatitude = originLocation.latitude;
+      originLongitude = originLocation.longitude;
+      originAddress = originLocation.address || "";
+    }
+
+    let destinationLatitude = null;
+    let destinationLongitude = null;
+    let destinationAddress = "";
+    if (destinationLocation) {
+      destinationLatitude = destinationLocation.latitude;
+      destinationLongitude = destinationLocation.longitude;
+      destinationAddress = destinationLocation.address || "";
+    }
+
+    let stopRef = null;
+    let stopId = null;
+    let stopName = "";
+    let route = "";
+    if (boardingStop) {
+      stopRef = boardingStop.ref;
+      stopId = boardingStop.stopId;
+      stopName = boardingStop.name;
+      route = preferredRoute;
+    }
+
+    // the commute document, HomeScreen reads these fields too
     const commuteData = {
       name: name.trim(),
       origin: origin.trim(),
       destination: destination.trim(),
       time: time.trim(),
-      days: [...days],
-
-      // Origin geographic information.
-      originLatitude: originLocation?.latitude ?? null,
-
-      originLongitude: originLocation?.longitude ?? null,
-
-      originAddress: originLocation?.address || "",
-
-      // Destination geographic information.
-      destinationLatitude: destinationLocation?.latitude ?? null,
-
-      destinationLongitude: destinationLocation?.longitude ?? null,
-
-      destinationAddress: destinationLocation?.address || "",
-
-      // Optional TransLink information. Keep the public number as well
-      // as the internal GTFS ID so it can be resolved after a data update.
-      boardingStopNumber: boardingStop?.ref ?? null,
-      boardingStopId: boardingStop?.stopId ?? null,
-      boardingStopName: boardingStop?.name ?? "",
-      preferredRoute: boardingStop ? preferredRoute : "",
+      days: days,
+      originLatitude: originLatitude,
+      originLongitude: originLongitude,
+      originAddress: originAddress,
+      destinationLatitude: destinationLatitude,
+      destinationLongitude: destinationLongitude,
+      destinationAddress: destinationAddress,
+      boardingStopNumber: stopRef,
+      boardingStopId: stopId,
+      boardingStopName: stopName,
+      preferredRoute: route,
     };
 
     setSaving(true);
 
     try {
       if (editingId === null) {
-        // CREATE: Add a new commute document.
+        // add a new commute
         await addDoc(collection(db, "users", uid, "commutes"), commuteData);
       } else {
-        // UPDATE: Modify the existing document.
+        // update the old one
         await updateDoc(
           doc(db, "users", uid, "commutes", editingId),
           commuteData,
         );
       }
 
-      // Show all days if the saved commute does not
-      // match the currently selected weekday filter.
+      // show all days if the filter would hide it
       if (filterDay !== null && !days.includes(filterDay)) {
         setFilterDay(null);
       }
 
       closeForm();
 
-      // Retrieve the updated database records.
+      // reload the list
       await loadCommutes();
     } catch (err) {
       console.log("Save commute failed:", err);
@@ -1782,43 +2010,39 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     }
   }
 
-// edit commute
-
   function editCommute(commute) {
-    // Fill the form with the existing commute data.
+    // fill the form with this commute
     setName(commute.name || "");
     setOrigin(commute.origin || "");
     setDestination(commute.destination || "");
     setTime(commute.time || "");
 
-    setDays(Array.isArray(commute.days) ? [...commute.days] : [1, 2, 3, 4, 5]);
+    if (Array.isArray(commute.days)) {
+      setDays(commute.days);
+    } else {
+      setDays([1, 2, 3, 4, 5]);
+    }
 
-    // Retrieve previously saved geographic information.
+    // get the saved coordinates
     setOriginLocation(getSavedLocation(commute, "origin"));
 
     setDestinationLocation(getSavedLocation(commute, "destination"));
 
-    // Restore the optional transit selection for older and newer records.
-    setBoardingStopNumber(String(commute.boardingStopNumber ?? ""));
-    setPreferredRoute(String(commute.preferredRoute ?? ""));
+    // get the saved stop and route
+    setBoardingStopNumber(String(commute.boardingStopNumber || ""));
+    setPreferredRoute(String(commute.preferredRoute || ""));
 
     clearLocationResults();
 
     setEditingId(commute.id);
     setFormOpen(true);
 
-    // Return to the top of the screen.
-    scrollRef.current?.scrollTo({
-      y: 0,
-      animated: true,
-    });
+    scrollToTop();
   }
 
-// delete commute
-
-  // Ask for confirmation before deleting.
+  // confirm before deleting
   function confirmDelete(commute) {
-    Alert.alert("Delete commute", `Delete "${commute.name}"?`, [
+    Alert.alert("Delete commute", "Delete " + commute.name + "?", [
       {
         text: "Cancel",
         style: "cancel",
@@ -1837,11 +2061,10 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     setDeletingId(id);
 
     try {
-      // DELETE: Remove the selected Firestore document.
+      // delete it from firestore
       await deleteDoc(doc(db, "users", uid, "commutes", id));
 
-      // Close the form if the deleted commute
-      // is currently being edited.
+      // close the form if we were editing it
       if (editingId === id) {
         closeForm();
       }
@@ -1856,22 +2079,503 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
     }
   }
 
-// filter by weekday
-
-  // Filter the array already retrieved from Firestore.
-  // No additional database request is required.
-  const visibleCommutes =
-    filterDay === null
-      ? commutes
-      : commutes.filter(
-          (commute) =>
-            Array.isArray(commute.days) && commute.days.includes(filterDay),
-        );
+  // filter the commutes by day
+  let visibleCommutes = commutes;
+  if (filterDay !== null) {
+    visibleCommutes = commutes.filter(
+      (commute) =>
+        Array.isArray(commute.days) && commute.days.includes(filterDay),
+    );
+  }
 
   const selectedDay = WEEKDAYS.find((day) => day.id === filterDay);
 
-// ui
+  // tapping the selected day again shows all days
+  function pressFilterDay(id) {
+    if (filterDay === id) {
+      setFilterDay(null);
+    } else {
+      setFilterDay(id);
+    }
+  }
 
+  let filterLabel = "All days";
+  if (selectedDay) {
+    filterLabel = selectedDay.label;
+  }
+
+  // search results only show under the field that was searched
+  let originResults = [];
+  let destinationResults = [];
+  if (locationResults.field === "origin") {
+    originResults = locationResults.items;
+  } else if (locationResults.field === "destination") {
+    destinationResults = locationResults.items;
+  }
+
+  let formTitle = "Edit commute";
+  let saveText = "Save changes";
+  if (editingId === null) {
+    formTitle = "Add a commute";
+    saveText = "Save commute";
+  }
+
+  let saveIcon = <Ionicons name="checkmark-outline" size={20} color="white" />;
+  if (saving) {
+    saveIcon = <ActivityIndicator color="white" />;
+    saveText = "Saving...";
+  }
+
+  // show the add button, or the form
+  let formContent;
+  if (!formOpen) {
+    formContent = (
+      <Pressable
+        accessibilityRole="button"
+        onPress={openForm}
+        disabled={busy}
+        style={({ pressed }) => [
+          styles.primaryButton,
+          { backgroundColor: palette.primary },
+
+          (pressed || busy) && styles.dimmed,
+        ]}
+      >
+        <Ionicons name="add-circle-outline" size={22} color="white" />
+
+        <Text style={styles.primaryText}>Add commute</Text>
+      </Pressable>
+    );
+  } else {
+    formContent = (
+      <View style={styles.card}>
+        <View style={styles.rowBetween}>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>
+            {formTitle}
+          </Text>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close form"
+            onPress={closeForm}
+            disabled={busy}
+            style={styles.iconButton}
+          >
+            <Ionicons name="close-outline" size={25} color={palette.muted} />
+          </Pressable>
+        </View>
+
+        {/* commute name */}
+        <FormField
+          label="Commute name"
+          placeholder="e.g. School"
+          value={name}
+          onChangeText={setName}
+          editable={!busy}
+        />
+
+        {/* from */}
+        <LocationField
+          label="From"
+          placeholder="e.g. Home or an address"
+          value={origin}
+          onChangeText={changeOrigin}
+          location={originLocation}
+          results={originResults}
+          searching={locationTask === "origin"}
+          locating={locationTask === "gps"}
+          disabled={busy}
+          onSearch={() => searchLocation("origin")}
+          onSelect={(location) => selectLocation("origin", location)}
+          onClear={() => clearLinkedLocation("origin")}
+          onCurrentLocation={useCurrentLocation}
+          savedPlaces={savedPlaces}
+          onSelectSavedPlace={(place) =>
+            selectSavedPlace("origin", place)
+          }
+          onSavePlace={saveSelectedPlace}
+          accent={accent}
+          dark={dark}
+          tint={tint}
+        />
+
+        {/* to */}
+        <LocationField
+          label="To"
+          placeholder="e.g. SFU Burnaby"
+          value={destination}
+          onChangeText={changeDestination}
+          location={destinationLocation}
+          results={destinationResults}
+          searching={locationTask === "destination"}
+          disabled={busy}
+          onSearch={() => searchLocation("destination")}
+          onSelect={(location) => selectLocation("destination", location)}
+          onClear={() => clearLinkedLocation("destination")}
+          savedPlaces={savedPlaces}
+          onSelectSavedPlace={(place) =>
+            selectSavedPlace("destination", place)
+          }
+          onSavePlace={saveSelectedPlace}
+          accent={accent}
+          dark={dark}
+          tint={tint}
+        />
+
+        {/* openstreetmap credit */}
+        <Text
+          accessibilityRole="link"
+          style={[styles.helperText, { textDecorationLine: "underline" }]}
+          onPress={openLocationAttribution}
+        >
+          Location data © OpenStreetMap contributors
+        </Text>
+
+        {/* boarding stop and route */}
+        <BoardingStopField
+          key={editingId || "new"}
+          originLocation={originLocation}
+          savedStops={savedStops}
+          stopNumber={boardingStopNumber}
+          preferredRoute={preferredRoute}
+          onSelect={selectBoardingStop}
+          onClear={clearBoardingStop}
+          onRouteChange={setPreferredRoute}
+          disabled={busy}
+          accent={accent}
+          dark={dark}
+          tint={tint}
+        />
+
+        {/* departure time */}
+        <FormField
+          label="Departure time (24-hour)"
+          placeholder="08:30"
+          value={time}
+          onChangeText={setTime}
+          maxLength={5}
+          autoCapitalize="none"
+          editable={!busy}
+        />
+
+        {/* repeat days */}
+        <Text style={styles.fieldLabel}>Repeat on</Text>
+
+        <View style={styles.daysRow}>
+          {WEEKDAYS.map((day) => {
+            const selected = days.includes(day.id);
+
+            return (
+              <Pressable
+                key={day.id}
+                accessibilityRole="button"
+                accessibilityState={{
+                  selected,
+                  disabled: busy,
+                }}
+                onPress={() => toggleDay(day.id)}
+                disabled={busy}
+                style={[
+                  styles.dayButton,
+
+                  selected && {
+                    backgroundColor: palette.primary,
+                    borderColor: accent,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.dayText,
+                    selected && styles.selectedText,
+                  ]}
+                >
+                  {day.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {/* save button */}
+        <Pressable
+          accessibilityRole="button"
+          onPress={saveCommute}
+          disabled={busy || loading}
+          style={[
+            styles.primaryButton,
+            { backgroundColor: palette.primary },
+
+            (busy || loading) && styles.dimmed,
+          ]}
+        >
+          {saveIcon}
+
+          <Text style={styles.primaryText}>
+            {saveText}
+          </Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  // text for when there are no commutes to show
+  let emptyTitle = "No commutes yet";
+  let emptyMessage = "Add a regular trip to start planning your week.";
+  let emptyButtonText = "Add a commute";
+  let emptyAction = openForm;
+  let emptyDisabled = busy || formOpen;
+  if (filterDay !== null) {
+    emptyTitle = "No commutes on " + filterLabel;
+    emptyMessage = "Choose another day or view all your saved trips.";
+    emptyButtonText = "Show all days";
+    emptyAction = () => setFilterDay(null);
+    emptyDisabled = busy;
+  }
+
+  // pick what to show in the commute list
+  let commuteContent;
+  if (loading) {
+    commuteContent = (
+      <View style={styles.emptyCard}>
+        <ActivityIndicator size="large" color={accent} />
+      </View>
+    );
+  } else if (error) {
+    commuteContent = (
+      <View style={styles.emptyCard}>
+        <Text style={styles.errorText}>{error}</Text>
+
+        <Pressable
+          accessibilityRole="button"
+          onPress={loadCommutes}
+          disabled={busy}
+          style={styles.textAction}
+        >
+          <Text style={[styles.linkText, { color: dark }]}>
+            Try again
+          </Text>
+        </Pressable>
+      </View>
+    );
+  } else if (visibleCommutes.length === 0) {
+    commuteContent = (
+      <View style={styles.emptyCard}>
+        <Ionicons name="calendar-outline" size={32} color={accent} />
+
+        <Text style={styles.emptyTitle}>{emptyTitle}</Text>
+
+        <Text style={styles.emptyText}>{emptyMessage}</Text>
+
+        <Pressable
+          accessibilityRole="button"
+          disabled={emptyDisabled}
+          onPress={emptyAction}
+          style={styles.textAction}
+        >
+          <Text style={[styles.linkText, { color: dark }]}>
+            {emptyButtonText}
+          </Text>
+        </Pressable>
+      </View>
+    );
+  } else {
+    commuteContent = visibleCommutes.map((commute) => {
+      const hasDestination = validCoordinates(
+        commute.destinationLatitude,
+        commute.destinationLongitude,
+      );
+
+      // show if the destination has coordinates
+      let statusIcon = "information-circle-outline";
+      let statusColor = palette.muted;
+      let statusText = "Edit to link destination";
+      if (hasDestination) {
+        statusIcon = "checkmark-circle-outline";
+        statusColor = dark;
+        statusText = "Destination linked";
+      }
+
+      // boarding stop details
+      const hasBoardingStop = Boolean(commute.boardingStopNumber);
+      let stopName = commute.boardingStopName || "Saved boarding stop";
+      const stop = getTranslinkStop(commute.boardingStopNumber);
+      if (stop && stop.name) {
+        stopName = stop.name;
+      }
+
+      let routeText = "Any route";
+      if (commute.preferredRoute) {
+        routeText = "Route " + commute.preferredRoute;
+      }
+
+      let deleteText = "Delete";
+      if (deletingId === commute.id) {
+        deleteText = "Deleting...";
+      }
+
+      return (
+        <View key={commute.id} style={styles.card}>
+          {/* name and time */}
+          <View style={styles.commuteHeader}>
+            <View
+              style={[styles.commuteIcon, { backgroundColor: tint }]}
+            >
+              <Ionicons
+                name="calendar-outline"
+                size={23}
+                color={accent}
+              />
+            </View>
+
+            <View style={styles.flex}>
+              <Text style={styles.commuteName}>{commute.name}</Text>
+
+              <Text style={styles.smallText}>Planned departure</Text>
+            </View>
+
+            <Text style={[styles.commuteTime, { color: dark }]}>
+              {formatTime(commute.time, preferences.timeFormat)}
+            </Text>
+          </View>
+
+          {/* from and to */}
+          <View style={styles.routeRow}>
+            <Ionicons
+              name="location-outline"
+              size={19}
+              color={accent}
+            />
+
+            <Text style={styles.routeText}>
+              {commute.origin} → {commute.destination}
+            </Text>
+          </View>
+
+          {/* destination status */}
+          <View style={styles.locationStatus}>
+            <Ionicons name={statusIcon} size={17} color={statusColor} />
+            <Text style={[styles.smallText, { color: statusColor }]}>
+              {statusText}
+            </Text>
+          </View>
+
+          {/* boarding stop */}
+          {hasBoardingStop && (
+            <View
+              style={[
+                styles.selectedLocation,
+                { backgroundColor: tint },
+              ]}
+            >
+              <View style={styles.routeRow}>
+                <Ionicons name="bus-outline" size={20} color={accent} />
+                <View style={styles.flex}>
+                  <Text style={styles.resultName}>
+                    {stopName}
+                  </Text>
+                  <Text style={styles.smallText}>
+                    Stop #{commute.boardingStopNumber} ·{" "}
+                    {routeText}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          )}
+
+          {/* repeat days */}
+          <View style={styles.repeatBox}>
+            <Text style={styles.fieldLabel}>Repeat days</Text>
+
+            <View
+              style={styles.repeatRow}
+              accessible
+              accessibilityLabel={"Repeats: " + dayLabels(commute.days)}
+            >
+              {WEEKDAYS.map((day) => {
+                const selected =
+                  Array.isArray(commute.days) &&
+                  commute.days.includes(day.id);
+
+                return (
+                  <View
+                    key={day.id}
+                    style={[
+                      styles.repeatChip,
+
+                      selected && {
+                        backgroundColor: tint,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.repeatText,
+
+                        selected && {
+                          color: dark,
+                          fontWeight: "700",
+                        },
+                      ]}
+                    >
+                      {day.label}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* edit and delete buttons */}
+          <View style={styles.actionsRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={"Edit " + commute.name}
+              onPress={() => editCommute(commute)}
+              disabled={busy}
+              style={[
+                styles.actionButton,
+                { backgroundColor: tint },
+
+                busy && styles.dimmed,
+              ]}
+            >
+              <Ionicons name="create-outline" size={18} color={dark} />
+
+              <Text style={[styles.linkText, { color: dark }]}>
+                Edit
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={"Delete " + commute.name}
+              onPress={() => confirmDelete(commute)}
+              disabled={busy}
+              style={[
+                styles.actionButton,
+                styles.deleteButton,
+
+                busy && styles.dimmed,
+              ]}
+            >
+              <Ionicons
+                name="trash-outline"
+                size={18}
+                color={palette.danger}
+              />
+
+              <Text style={styles.deleteText}>
+                {deleteText}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      );
+    });
+  }
+
+  // ui
   return (
     <>
       <ScrollView
@@ -1880,7 +2584,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.scrollContent}
       >
-        {/* ORIGINAL HEADER */}
+        {/* header */}
         <View style={styles.header}>
           <Text style={[styles.title, { color: accent }]}>Schedule</Text>
 
@@ -1889,227 +2593,11 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
           </Text>
         </View>
 
-        {/* MAIN DASHBOARD */}
+        {/* main content */}
         <View style={styles.dashboard}>
-          {/* =====================================
-            ADD COMMUTE BUTTON
-        ===================================== */}
+          {formContent}
 
-          {!formOpen ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={openForm}
-              disabled={busy}
-              style={({ pressed }) => [
-                styles.primaryButton,
-                { backgroundColor: palette.primary },
-
-                (pressed || busy) && styles.dimmed,
-              ]}
-            >
-              <Ionicons name="add-circle-outline" size={22} color="white" />
-
-              <Text style={styles.primaryText}>Add commute</Text>
-            </Pressable>
-          ) : (
-            /* =====================================
-             ADD / EDIT COMMUTE FORM
-          ===================================== */
-
-            <View style={styles.card}>
-              <View style={styles.rowBetween}>
-                <Text accessibilityRole="header" style={styles.sectionTitle}>
-                  {editingId === null ? "Add a commute" : "Edit commute"}
-                </Text>
-
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Close form"
-                  onPress={closeForm}
-                  disabled={busy}
-                  style={styles.iconButton}
-                >
-                  <Ionicons name="close-outline" size={25} color={palette.muted} />
-                </Pressable>
-              </View>
-
-              {/* Commute name */}
-              <FormField
-                label="Commute name"
-                placeholder="e.g. School"
-                value={name}
-                onChangeText={setName}
-                editable={!busy}
-              />
-
-              {/* Origin location */}
-              <LocationField
-                label="From"
-                placeholder="e.g. Home or an address"
-                value={origin}
-                onChangeText={changeOrigin}
-                location={originLocation}
-                results={
-                  locationResults.field === "origin"
-                    ? locationResults.items
-                    : []
-                }
-                searching={locationTask === "origin"}
-                locating={locationTask === "gps"}
-                disabled={busy}
-                onSearch={() => searchLocation("origin")}
-                onSelect={(location) => selectLocation("origin", location)}
-                onClear={() => clearLinkedLocation("origin")}
-                onCurrentLocation={useCurrentLocation}
-                savedPlaces={savedPlaces}
-                onSelectSavedPlace={(place) =>
-                  selectSavedPlace("origin", place)
-                }
-                onSavePlace={saveSelectedPlace}
-                accent={accent}
-                dark={dark}
-                tint={tint}
-              />
-
-              {/* Destination location */}
-              <LocationField
-                label="To"
-                placeholder="e.g. SFU Burnaby"
-                value={destination}
-                onChangeText={changeDestination}
-                location={destinationLocation}
-                results={
-                  locationResults.field === "destination"
-                    ? locationResults.items
-                    : []
-                }
-                searching={locationTask === "destination"}
-                disabled={busy}
-                onSearch={() => searchLocation("destination")}
-                onSelect={(location) => selectLocation("destination", location)}
-                onClear={() => clearLinkedLocation("destination")}
-                savedPlaces={savedPlaces}
-                onSelectSavedPlace={(place) =>
-                  selectSavedPlace("destination", place)
-                }
-                onSavePlace={saveSelectedPlace}
-                accent={accent}
-                dark={dark}
-                tint={tint}
-              />
-
-              {/* OpenStreetMap attribution */}
-              <Text
-                accessibilityRole="link"
-                style={[styles.helperText, { textDecorationLine: "underline" }]}
-                onPress={() =>
-                  Linking.openURL(
-                    "https://www.openstreetmap.org/copyright",
-                  ).catch((err) =>
-                    console.log("Could not open attribution:", err),
-                  )
-                }
-              >
-                Location data © OpenStreetMap contributors
-              </Text>
-
-              {/* Optional boarding stop and preferred route */}
-              <BoardingStopField
-                key={editingId ?? "new"}
-                originLocation={originLocation}
-                savedStops={savedStops}
-                stopNumber={boardingStopNumber}
-                preferredRoute={preferredRoute}
-                onSelect={selectBoardingStop}
-                onClear={clearBoardingStop}
-                onRouteChange={setPreferredRoute}
-                disabled={busy}
-                accent={accent}
-                dark={dark}
-                tint={tint}
-              />
-
-              {/* Departure time */}
-              <FormField
-                label="Departure time (24-hour)"
-                placeholder="08:30"
-                value={time}
-                onChangeText={setTime}
-                maxLength={5}
-                autoCapitalize="none"
-                editable={!busy}
-              />
-
-              {/* Recurring weekday selection */}
-              <Text style={styles.fieldLabel}>Repeat on</Text>
-
-              <View style={styles.daysRow}>
-                {WEEKDAYS.map((day) => {
-                  const selected = days.includes(day.id);
-
-                  return (
-                    <Pressable
-                      key={day.id}
-                      accessibilityRole="button"
-                      accessibilityState={{
-                        selected,
-                        disabled: busy,
-                      }}
-                      onPress={() => toggleDay(day.id)}
-                      disabled={busy}
-                      style={[
-                        styles.dayButton,
-
-                        selected && {
-                          backgroundColor: palette.primary,
-                          borderColor: accent,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.dayText,
-                          selected && styles.selectedText,
-                        ]}
-                      >
-                        {day.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              {/* Save button */}
-              <Pressable
-                accessibilityRole="button"
-                onPress={saveCommute}
-                disabled={busy || loading}
-                style={[
-                  styles.primaryButton,
-                  { backgroundColor: palette.primary },
-
-                  (busy || loading) && styles.dimmed,
-                ]}
-              >
-                {saving ? (
-                  <ActivityIndicator color="white" />
-                ) : (
-                  <Ionicons name="checkmark-outline" size={20} color="white" />
-                )}
-
-                <Text style={styles.primaryText}>
-                  {saving
-                    ? "Saving..."
-                    : editingId === null
-                      ? "Save commute"
-                      : "Save changes"}
-                </Text>
-              </Pressable>
-            </View>
-          )}
-
-          {/* Personal places and the default SFU campuses. Hide management
-            while editing a commute to keep the form compact. */}
+          {/* saved places, hidden while the form is open */}
           {!formOpen && (
             <SavedPlacesPanel
               savedPlaces={savedPlaces}
@@ -2123,10 +2611,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
             />
           )}
 
-          {/* =====================================
-            WEEKDAY FILTER
-        ===================================== */}
-
+          {/* day filter */}
           <View style={styles.card}>
             <View style={styles.rowBetween}>
               <View style={styles.flex}>
@@ -2139,7 +2624,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
                 </Text>
               </View>
 
-              {/* All days button */}
+              {/* all days button */}
               <Pressable
                 accessibilityRole="button"
                 accessibilityState={{
@@ -2169,7 +2654,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
               </Pressable>
             </View>
 
-            {/* Individual weekday filter buttons */}
+            {/* one button per day */}
             <View style={styles.daysRow}>
               {WEEKDAYS.map((day) => {
                 const selected = filterDay === day.id;
@@ -2178,13 +2663,13 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
                   <Pressable
                     key={day.id}
                     accessibilityRole="button"
-                    accessibilityLabel={`Show ${day.label} commutes`}
+                    accessibilityLabel={"Show " + day.label + " commutes"}
                     accessibilityState={{
                       selected,
                       disabled: busy,
                     }}
                     disabled={busy}
-                    onPress={() => setFilterDay(selected ? null : day.id)}
+                    onPress={() => pressFilterDay(day.id)}
                     style={[
                       styles.dayButton,
 
@@ -2205,10 +2690,7 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
             </View>
           </View>
 
-          {/* =====================================
-            SAVED COMMUTES HEADER
-        ===================================== */}
-
+          {/* saved commutes header */}
           <View style={styles.rowBetween}>
             <View style={styles.flex}>
               <Text accessibilityRole="header" style={styles.sectionTitle}>
@@ -2218,12 +2700,12 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
               {!loading && !error && (
                 <Text style={styles.smallText}>
                   {visibleCommutes.length} of {commutes.length} saved ·{" "}
-                  {selectedDay ? selectedDay.label : "All days"}
+                  {filterLabel}
                 </Text>
               )}
             </View>
 
-            {/* Refresh saved commutes */}
+            {/* refresh button */}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Refresh saved commutes"
@@ -2235,258 +2717,8 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
             </Pressable>
           </View>
 
-          {/* =====================================
-            SAVED COMMUTES LIST
-        ===================================== */}
-
-          {loading ? (
-            /* Loading state */
-
-            <View style={styles.emptyCard}>
-              <ActivityIndicator size="large" color={accent} />
-            </View>
-          ) : error ? (
-            /* Error state */
-
-            <View style={styles.emptyCard}>
-              <Text style={styles.errorText}>{error}</Text>
-
-              <Pressable
-                accessibilityRole="button"
-                onPress={loadCommutes}
-                disabled={busy}
-                style={styles.textAction}
-              >
-                <Text style={[styles.linkText, { color: dark }]}>
-                  Try again
-                </Text>
-              </Pressable>
-            </View>
-          ) : visibleCommutes.length === 0 ? (
-            /* Empty state */
-
-            <View style={styles.emptyCard}>
-              <Ionicons name="calendar-outline" size={32} color={accent} />
-
-              <Text style={styles.emptyTitle}>
-                {filterDay === null
-                  ? "No commutes yet"
-                  : `No commutes on ${selectedDay?.label}`}
-              </Text>
-
-              <Text style={styles.emptyText}>
-                {filterDay === null
-                  ? "Add a regular trip to start planning your week."
-                  : "Choose another day or view all your saved trips."}
-              </Text>
-
-              <Pressable
-                accessibilityRole="button"
-                disabled={busy || (filterDay === null && formOpen)}
-                onPress={
-                  filterDay === null ? openForm : () => setFilterDay(null)
-                }
-                style={styles.textAction}
-              >
-                <Text style={[styles.linkText, { color: dark }]}>
-                  {filterDay === null ? "Add a commute" : "Show all days"}
-                </Text>
-              </Pressable>
-            </View>
-          ) : (
-            /* Display each saved commute */
-
-            visibleCommutes.map((commute) => {
-              // Check whether the destination has coordinates.
-              const hasDestination = validCoordinates(
-                commute.destinationLatitude,
-                commute.destinationLongitude,
-              );
-
-              return (
-                <View key={commute.id} style={styles.card}>
-                  {/* Commute name and departure time */}
-                  <View style={styles.commuteHeader}>
-                    <View
-                      style={[styles.commuteIcon, { backgroundColor: tint }]}
-                    >
-                      <Ionicons
-                        name="calendar-outline"
-                        size={23}
-                        color={accent}
-                      />
-                    </View>
-
-                    <View style={styles.flex}>
-                      <Text style={styles.commuteName}>{commute.name}</Text>
-
-                      <Text style={styles.smallText}>Planned departure</Text>
-                    </View>
-
-                    <Text style={[styles.commuteTime, { color: dark }]}>
-                      {formatTime(commute.time, preferences.timeFormat)}
-                    </Text>
-                  </View>
-
-                  {/* Origin and destination */}
-                  <View style={styles.routeRow}>
-                    <Ionicons
-                      name="location-outline"
-                      size={19}
-                      color={accent}
-                    />
-
-                    <Text style={styles.routeText}>
-                      {commute.origin} → {commute.destination}
-                    </Text>
-                  </View>
-
-                  {/* Destination location status */}
-                  {hasDestination ? (
-                    <View style={styles.locationStatus}>
-                      <Ionicons
-                        name="checkmark-circle-outline"
-                        size={17}
-                        color={dark}
-                      />
-
-                      <Text style={[styles.smallText, { color: dark }]}>
-                        Destination linked
-                      </Text>
-                    </View>
-                  ) : (
-                    <View style={styles.locationStatus}>
-                      <Ionicons
-                        name="information-circle-outline"
-                        size={17}
-                        color={palette.muted}
-                      />
-
-                      <Text style={styles.smallText}>
-                        Edit to link destination
-                      </Text>
-                    </View>
-                  )}
-
-                  {/* Show saved transit information when available. */}
-                  {!!commute.boardingStopNumber && (
-                    <View
-                      style={[
-                        styles.selectedLocation,
-                        { backgroundColor: tint },
-                      ]}
-                    >
-                      <View style={styles.routeRow}>
-                        <Ionicons name="bus-outline" size={20} color={accent} />
-                        <View style={styles.flex}>
-                          <Text style={styles.resultName}>
-                            {getTranslinkStop(commute.boardingStopNumber)
-                              ?.name ||
-                              commute.boardingStopName ||
-                              "Saved boarding stop"}
-                          </Text>
-                          <Text style={styles.smallText}>
-                            Stop #{commute.boardingStopNumber} ·{" "}
-                            {commute.preferredRoute
-                              ? `Route ${commute.preferredRoute}`
-                              : "Any route"}
-                          </Text>
-                        </View>
-                      </View>
-                    </View>
-                  )}
-
-                  {/* Recurring weekdays */}
-                  <View style={styles.repeatBox}>
-                    <Text style={styles.fieldLabel}>Repeat days</Text>
-
-                    <View
-                      style={styles.repeatRow}
-                      accessible
-                      accessibilityLabel={`Repeats: ${dayLabels(commute.days)}`}
-                    >
-                      {WEEKDAYS.map((day) => {
-                        const selected =
-                          Array.isArray(commute.days) &&
-                          commute.days.includes(day.id);
-
-                        return (
-                          <View
-                            key={day.id}
-                            style={[
-                              styles.repeatChip,
-
-                              selected && {
-                                backgroundColor: tint,
-                              },
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.repeatText,
-
-                                selected && {
-                                  color: dark,
-                                  fontWeight: "700",
-                                },
-                              ]}
-                            >
-                              {day.label}
-                            </Text>
-                          </View>
-                        );
-                      })}
-                    </View>
-                  </View>
-
-                  {/* Edit and delete buttons */}
-                  <View style={styles.actionsRow}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Edit ${commute.name}`}
-                      onPress={() => editCommute(commute)}
-                      disabled={busy}
-                      style={[
-                        styles.actionButton,
-                        { backgroundColor: tint },
-
-                        busy && styles.dimmed,
-                      ]}
-                    >
-                      <Ionicons name="create-outline" size={18} color={dark} />
-
-                      <Text style={[styles.linkText, { color: dark }]}>
-                        Edit
-                      </Text>
-                    </Pressable>
-
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Delete ${commute.name}`}
-                      onPress={() => confirmDelete(commute)}
-                      disabled={busy}
-                      style={[
-                        styles.actionButton,
-                        styles.deleteButton,
-
-                        busy && styles.dimmed,
-                      ]}
-                    >
-                      <Ionicons
-                        name="trash-outline"
-                        size={18}
-                        color={palette.danger}
-                      />
-
-                      <Text style={styles.deleteText}>
-                        {deletingId === commute.id ? "Deleting..." : "Delete"}
-                      </Text>
-                    </Pressable>
-                  </View>
-                </View>
-              );
-            })
-          )}
+          {/* saved commutes list */}
+          {commuteContent}
         </View>
       </ScrollView>
       {placeEditor && (
@@ -2503,11 +2735,9 @@ export default function ScheduleScreen({ color, preferences = defaultPreferences
   );
 }
 
-// styles
-
+// styles use the theme colors
 function createStyles(palette) {
   return StyleSheet.create({
-
     placeToggle: {
       flexDirection: "row",
       alignItems: "center",
@@ -2630,7 +2860,6 @@ function createStyles(palette) {
       marginTop: 3,
     },
 
-
     primaryButton: {
       minHeight: 52,
       borderRadius: 14,
@@ -2685,7 +2914,6 @@ function createStyles(palette) {
       color: palette.muted,
       lineHeight: 16,
     },
-
 
     locationInputRow: {
       flexDirection: "row",
@@ -2765,7 +2993,6 @@ function createStyles(palette) {
       gap: 5,
     },
 
-
     boardingSection: {
       borderTopWidth: StyleSheet.hairlineWidth,
       borderColor: palette.border,
@@ -2790,7 +3017,7 @@ function createStyles(palette) {
       borderRadius: 10,
     },
 
-    // Keep all seven days in the same row.
+    // keep all seven days in one row
     daysRow: {
       flexDirection: "row",
       flexWrap: "nowrap",
@@ -2835,7 +3062,6 @@ function createStyles(palette) {
       borderRadius: 22,
     },
 
-
     commuteHeader: {
       flexDirection: "row",
       alignItems: "center",
@@ -2875,7 +3101,6 @@ function createStyles(palette) {
       fontSize: 14,
     },
 
-
     repeatBox: {
       backgroundColor: palette.surfaceAlt,
       borderRadius: 11,
@@ -2902,7 +3127,6 @@ function createStyles(palette) {
       fontSize: 11,
       color: palette.muted,
     },
-
 
     actionsRow: {
       flexDirection: "row",
@@ -2938,7 +3162,6 @@ function createStyles(palette) {
       fontWeight: "700",
       color: palette.danger,
     },
-
 
     emptyCard: {
       backgroundColor: palette.surface,

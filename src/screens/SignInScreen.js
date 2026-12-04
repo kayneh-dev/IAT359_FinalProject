@@ -1,19 +1,21 @@
-import { useThemedStyles } from "../theme";
+import { useAppTheme } from "../theme";
 import {createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile,} from "firebase/auth";
 import {useState} from "react";
 import {Pressable, ScrollView, StyleSheet, Text, TextInput, View,} from "react-native";
 import {firebase_auth} from "../firebaseConfig";
 
-export default function SignInScreen({ color }) {
-  const { palette, styles } = useThemedStyles(createStyles);
+export default function SignInScreen() {
+  // get the theme colors and make the styles
+  const palette = useAppTheme();
+  const styles = createStyles(palette);
+
   const [isSignUp, setIsSignUp] = useState(true);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
-  const auth = firebase_auth;
 
-  // new account (firebase) + name
+  // make a new firebase account and save the name
   async function handleSignUp() {
     if (password.length < 8) {
       alert("Password must be at least 8 characters.");
@@ -24,18 +26,24 @@ export default function SignInScreen({ color }) {
       return;
     }
     try {
-      const response = await createUserWithEmailAndPassword(auth, email, password);
-      if (name) await updateProfile(response.user, { displayName: name });
+      const response = await createUserWithEmailAndPassword(
+        firebase_auth,
+        email,
+        password,
+      );
+      if (name) {
+        await updateProfile(response.user, { displayName: name });
+      }
     } catch (error) {
       console.log(error.message);
       alert(error.message);
     }
   }
 
-  // login (firebase)
+  // log in with firebase
   async function handleSignIn() {
     try {
-      await signInWithEmailAndPassword(auth, email, password);
+      await signInWithEmailAndPassword(firebase_auth, email, password);
     } catch (error) {
       console.log(error.message);
       alert(error.message);
@@ -44,7 +52,7 @@ export default function SignInScreen({ color }) {
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={{ flexGrow: 1 }}>
-      <View style={[styles.header, { backgroundColor: palette.primary }]}>
+      <View style={styles.header}>
         <Text style={styles.logo}>CommuteCast</Text>
         <Text style={styles.tagline}>Your weather-aware transit planner</Text>
       </View>
@@ -57,6 +65,7 @@ export default function SignInScreen({ color }) {
             : "Welcome back."}
         </Text>
 
+        {/* name is only for new accounts */}
         {isSignUp && (
           <>
             <Text style={styles.label}>Name</Text>
@@ -110,7 +119,7 @@ export default function SignInScreen({ color }) {
         )}
 
         <Pressable
-          style={[styles.button, { backgroundColor: palette.primary }]}
+          style={styles.button}
           onPress={isSignUp ? handleSignUp : handleSignIn}
         >
           <Text style={styles.buttonText}>
@@ -118,12 +127,13 @@ export default function SignInScreen({ color }) {
           </Text>
         </Pressable>
 
+        {/* switch between sign up and log in */}
         <View style={styles.switchRow}>
           <Text style={styles.switchText}>
             {isSignUp ? "Already have an account? " : "New here? "}
           </Text>
           <Pressable onPress={() => setIsSignUp(!isSignUp)}>
-            <Text style={[styles.link, { color: palette.dark }]}>{isSignUp ? "Log In" : "Sign Up"}</Text>
+            <Text style={styles.link}>{isSignUp ? "Log In" : "Sign Up"}</Text>
           </Pressable>
         </View>
       </View>
@@ -131,6 +141,7 @@ export default function SignInScreen({ color }) {
   );
 }
 
+// styles use the theme colors
 function createStyles(palette) {
   return StyleSheet.create({
     screen: {
