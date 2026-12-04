@@ -1,21 +1,7 @@
 import { useRef, useState, useEffect } from "react";
-import {
-  getDocs,
-  collection,
-  addDoc,
-  updateDoc,
-  doc,
-  deleteDoc,
-} from "firebase/firestore";
+import { getDocs, collection, addDoc, updateDoc, doc, deleteDoc } from "firebase/firestore";
 import { useIsFocused } from "@react-navigation/native";
-import {
-  Alert,
-  ActivityIndicator,
-  Pressable,
-  Text,
-  View,
-  ScrollView,
-} from "react-native";
+import { Alert, ActivityIndicator, Pressable, Text, View, ScrollView } from "react-native";
 import * as Location from "expo-location";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { validCoordinates } from "../coordinates";
@@ -24,15 +10,8 @@ import { useAppTheme } from "../theme";
 import createStyles from "../styles/scheduleStyles";
 import { firebase_auth, db } from "../firebaseConfig";
 import { useSavedStops } from "../savedStops";
-import {
-  useSavedPlaces,
-  PLACE_CATEGORIES,
-  removePlace,
-} from "../savedPlaces";
-import {
-  findPhotonLocations,
-  openLocationAttribution,
-} from "../components/schedule/locationSearch";
+import { useSavedPlaces, PLACE_CATEGORIES, removePlace } from "../savedPlaces";
+import { findPhotonLocations, openLocationAttribution } from "../components/schedule/locationSearch";
 import { getTranslinkStop } from "../translinkStops";
 import { getStopRoutes } from "../components/schedule/stopRoutes";
 import FormField from "../components/schedule/FormField";
@@ -172,10 +151,10 @@ export default function ScheduleScreen({ preferences = defaultPreferences }) {
       list.sort((a, b) => (a.time || "").localeCompare(b.time || ""));
 
       setCommutes(list);
-    } catch (err) {
-      console.log("Load commutes failed:", err);
+    } catch (error) {
+      console.log("Load commutes failed:", error);
 
-      setError("Could not load commutes: " + err.message);
+      setError("Could not load commutes: " + error.message);
     } finally {
       setLoading(false);
     }
@@ -445,8 +424,8 @@ export default function ScheduleScreen({ preferences = defaultPreferences }) {
         return;
       }
       setLocationResults({ field: field, items: results });
-    } catch (err) {
-      console.log("Location search failed:", err.message);
+    } catch (error) {
+      console.log("Location search failed:", error.message);
       Alert.alert(
         "Search failed",
         "Could not retrieve locations. Check your connection and try again.",
@@ -501,8 +480,8 @@ export default function ScheduleScreen({ preferences = defaultPreferences }) {
         longitude: longitude,
         address: "Device location",
       });
-    } catch (err) {
-      console.log("Current location failed:", err.message);
+    } catch (error) {
+      console.log("Current location failed:", error.message);
 
       Alert.alert(
         "Location unavailable",
@@ -673,10 +652,10 @@ export default function ScheduleScreen({ preferences = defaultPreferences }) {
 
       // reload the list
       await loadCommutes();
-    } catch (err) {
-      console.log("Save commute failed:", err);
+    } catch (error) {
+      console.log("Save commute failed:", error);
 
-      Alert.alert("Save failed", err.message);
+      Alert.alert("Save failed", error.message);
     } finally {
       setSaving(false);
     }
@@ -744,10 +723,10 @@ export default function ScheduleScreen({ preferences = defaultPreferences }) {
       }
 
       await loadCommutes();
-    } catch (err) {
-      console.log("Delete commute failed:", err);
+    } catch (error) {
+      console.log("Delete commute failed:", error);
 
-      Alert.alert("Delete failed", err.message);
+      Alert.alert("Delete failed", error.message);
     } finally {
       setDeletingId(null);
     }

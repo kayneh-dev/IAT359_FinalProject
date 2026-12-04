@@ -1,14 +1,6 @@
 import { useIsFocused } from "@react-navigation/native";
 import { useState, useRef, useEffect } from "react";
-import {
-  AppState,
-  Alert,
-  Text,
-  ActivityIndicator,
-  View,
-  Pressable,
-  ScrollView,
-} from "react-native";
+import { AppState, Alert, Text, ActivityIndicator, View, Pressable, ScrollView } from "react-native";
 import * as Location from "expo-location";
 import * as Battery from "expo-battery";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
@@ -18,19 +10,9 @@ import { defaultPreferences, formatTimestamp } from "../units";
 import { useAppTheme } from "../theme";
 import createStyles from "../styles/mapStyles";
 import { firebase_auth } from "../firebaseConfig";
-import {
-  useSavedStops,
-  saveFavourite,
-  removeFavourite,
-} from "../savedStops";
-import {
-  getTranslinkStop,
-  getNearbyTranslinkStops,
-} from "../translinkStops";
-import {
-  fetchTranslinkFeed,
-  getUpcomingArrivals,
-} from "../translinkRealtime";
+import { useSavedStops, saveFavourite, removeFavourite } from "../savedStops";
+import { getTranslinkStop, getNearbyTranslinkStops } from "../translinkStops";
+import { fetchTranslinkFeed, getUpcomingArrivals } from "../translinkRealtime";
 import { routeNames } from "../translinkRoutes";
 import SaveStopForm from "../components/map/SaveStopForm";
 

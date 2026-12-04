@@ -2,22 +2,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useState, useEffect } from "react";
 import { useIsFocused } from "@react-navigation/native";
 import { getDocs, collection } from "firebase/firestore";
-import {
-  ActivityIndicator,
-  View,
-  Text,
-  Pressable,
-  ScrollView,
-} from "react-native";
+import { ActivityIndicator, View, Text, Pressable, ScrollView } from "react-native";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { defaultPreferences, formatTime } from "../units";
 import { useAppTheme } from "../theme";
 import createStyles from "../styles/homeStyles";
 import { firebase_auth, db } from "../firebaseConfig";
-import {
-  getNextDeparture,
-  dateLabel,
-} from "../components/home/commuteDates";
+import { getNextDeparture, dateLabel } from "../components/home/commuteDates";
 import LiveDeparturesCard from "../components/home/LiveDeparturesCard";
 import CurrentWeatherCard from "../components/home/CurrentWeatherCard";
 
@@ -96,11 +87,11 @@ export default function HomeScreen({
         if (active) {
           setCommutes(list);
         }
-      } catch (err) {
-        console.log("Home commutes failed:", err);
+      } catch (error) {
+        console.log("Home commutes failed:", error);
 
         if (active) {
-          setError("Could not load commutes: " + err.message);
+          setError("Could not load commutes: " + error.message);
         }
       } finally {
         if (active) {

@@ -1,13 +1,6 @@
 import { useState, useEffect } from "react";
 import { useIsFocused } from "@react-navigation/native";
-import {
-  collection,
-  doc,
-  onSnapshot,
-  setDoc,
-  updateDoc,
-  deleteDoc,
-} from "firebase/firestore";
+import { collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc } from "firebase/firestore";
 import { db } from "./firebaseConfig";
 import { getTranslinkStop } from "./translinkStops";
 

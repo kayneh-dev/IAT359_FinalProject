@@ -1,14 +1,9 @@
-import {
-  DarkTheme,
-  DefaultTheme,
-  NavigationContainer,
-} from "@react-navigation/native";
+import { DarkTheme, DefaultTheme, NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { onAuthStateChanged } from "firebase/auth";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, View } from "react-native";
 import { firebase_auth } from "./src/firebaseConfig";
-
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AppThemeContext, getAppPalette, themes } from "./src/theme";
 import * as Battery from "expo-battery";
@@ -160,8 +155,8 @@ export default function App() {
       return;
     }
     setThemeKey(key);
-    AsyncStorage.setItem("themeKey", key).catch((e) =>
-      console.log("Failed to save theme", e),
+    AsyncStorage.setItem("themeKey", key).catch((error) =>
+      console.log("Failed to save theme", error),
     );
   }
 
@@ -175,8 +170,8 @@ export default function App() {
     const updated = normalizePreferences(changed);
     preferencesRef.current = updated;
     setPreferences(updated);
-    AsyncStorage.setItem("preferences", JSON.stringify(updated)).catch((e) =>
-      console.log("Failed to save preferences", e),
+    AsyncStorage.setItem("preferences", JSON.stringify(updated)).catch((error) =>
+      console.log("Failed to save preferences", error),
     );
   }
 

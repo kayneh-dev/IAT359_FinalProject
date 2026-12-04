@@ -1,11 +1,4 @@
-import {
-  Text,
-  Linking,
-  ScrollView,
-  View,
-  Pressable,
-  Switch,
-} from "react-native";
+import { Text, Linking, ScrollView, View, Pressable, Switch } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation, useIsFocused } from "@react-navigation/native";
 import { useState } from "react";

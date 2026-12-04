@@ -1,14 +1,4 @@
-import {
-  Modal,
-  KeyboardAvoidingView,
-  Platform,
-  View,
-  ScrollView,
-  Text,
-  Pressable,
-  TextInput,
-  ActivityIndicator,
-} from "react-native";
+import { Modal, KeyboardAvoidingView, Platform, View, ScrollView, Text, Pressable, TextInput, ActivityIndicator } from "react-native";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useAppTheme } from "../../theme";
 import createStyles from "../../styles/mapStyles";

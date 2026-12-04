@@ -1,11 +1,5 @@
 import { Ionicons } from "@react-native-vector-icons/ionicons";
-import {
-  ActivityIndicator,
-  View,
-  Text,
-  Pressable,
-  TextInput,
-} from "react-native";
+import { ActivityIndicator, View, Text, Pressable, TextInput } from "react-native";
 import { useAppTheme } from "../../theme";
 import createStyles from "../../styles/scheduleStyles";
 import SavedPlacePicker from "./SavedPlacePicker";

@@ -1,24 +1,10 @@
 import { useState, useRef } from "react";
-import {
-  Alert,
-  ActivityIndicator,
-  Modal,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  View,
-  Text,
-  Pressable,
-} from "react-native";
+import { Alert, ActivityIndicator, Modal, KeyboardAvoidingView, Platform, ScrollView, View, Text, Pressable } from "react-native";
 import * as Location from "expo-location";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useAppTheme } from "../../theme";
 import createStyles from "../../styles/scheduleStyles";
-import {
-  findPhotonLocations,
-  formatDeviceAddress,
-  openLocationAttribution,
-} from "./locationSearch";
+import { findPhotonLocations, formatDeviceAddress, openLocationAttribution } from "./locationSearch";
 import { validCoordinates } from "../../coordinates";
 import { savePlace, PLACE_CATEGORIES } from "../../savedPlaces";
 import FormField from "./FormField";

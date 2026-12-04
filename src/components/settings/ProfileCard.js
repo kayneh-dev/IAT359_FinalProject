@@ -1,22 +1,10 @@
 import { useState, useRef, useEffect } from "react";
-import {
-  Platform,
-  Alert,
-  ActivityIndicator,
-  Image,
-  View,
-  Pressable,
-  Text,
-} from "react-native";
+import { Platform, Alert, ActivityIndicator, Image, View, Pressable, Text } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useAppTheme } from "../../theme";
 import createStyles from "../../styles/settingsStyles";
-import {
-  loadProfilePhoto,
-  saveProfilePhoto,
-  removeProfilePhoto,
-} from "./profilePhoto";
+import { loadProfilePhoto, saveProfilePhoto, removeProfilePhoto } from "./profilePhoto";
 import { firebase_auth } from "../../firebaseConfig";
 
 // profile card with photo, name and email

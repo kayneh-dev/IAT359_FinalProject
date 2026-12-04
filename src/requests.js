@@ -1,6 +1,6 @@
 // all downloads go through here so they can't hang forever
 async function download(url, type) {
-  // AbortController cancels the request after 15 seconds
+  // cancel the request after 15 seconds
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
 

@@ -1,8 +1,8 @@
 import { useAppTheme } from "../theme";
-import {createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile,} from "firebase/auth";
-import {useState} from "react";
-import {Pressable, ScrollView, StyleSheet, Text, TextInput, View,} from "react-native";
-import {firebase_auth} from "../firebaseConfig";
+import { createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile } from "firebase/auth";
+import { useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { firebase_auth } from "../firebaseConfig";
 
 export default function SignInScreen() {
   // get the theme colors and make the styles

@@ -1,12 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import {
-  Animated,
-  AccessibilityInfo,
-  ActivityIndicator,
-  View,
-  Text,
-  Pressable,
-} from "react-native";
+import { Animated, AccessibilityInfo, ActivityIndicator, View, Text, Pressable } from "react-native";
 import { useIsFocused } from "@react-navigation/native";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useAppTheme } from "../../theme";

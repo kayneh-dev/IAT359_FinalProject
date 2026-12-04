@@ -1,19 +1,9 @@
 import { useState } from "react";
-import {
-  Alert,
-  ActivityIndicator,
-  View,
-  Text,
-  Pressable,
-  TextInput,
-} from "react-native";
+import { Alert, ActivityIndicator, View, Text, Pressable, TextInput } from "react-native";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useAppTheme } from "../../theme";
 import createStyles from "../../styles/scheduleStyles";
-import {
-  getTranslinkStop,
-  getNearbyTranslinkStops,
-} from "../../translinkStops";
+import { getTranslinkStop, getNearbyTranslinkStops } from "../../translinkStops";
 import { getStopRoutes } from "./stopRoutes";
 import { validCoordinates } from "../../coordinates";
 

@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useIsFocused } from "@react-navigation/native";
-import {addDoc, collection, deleteDoc, doc, onSnapshot, updateDoc,} from "firebase/firestore";
+import { addDoc, collection, deleteDoc, doc, onSnapshot, updateDoc } from "firebase/firestore";
 import { db } from "./firebaseConfig";
 
 // sfu campuses, built into the app and not saved to firestore

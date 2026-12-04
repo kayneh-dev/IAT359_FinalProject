@@ -1,21 +1,12 @@
 import { useState, useRef, useEffect } from "react";
-import {
-  AppState,
-  ActivityIndicator,
-  Text,
-  View,
-  Pressable,
-} from "react-native";
+import { AppState, ActivityIndicator, Text, View, Pressable } from "react-native";
 import { useIsFocused } from "@react-navigation/native";
 import * as Battery from "expo-battery";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useAppTheme } from "../../theme";
 import createStyles from "../../styles/homeStyles";
 import { getTranslinkStop } from "../../translinkStops";
-import {
-  fetchTranslinkFeed,
-  getUpcomingDepartures,
-} from "../../translinkRealtime";
+import { fetchTranslinkFeed, getUpcomingDepartures } from "../../translinkRealtime";
 import { formatTimestamp } from "../../units";
 
 // live buses from right now, not a schedule for later
@@ -141,11 +132,11 @@ export default function LiveDeparturesCard({
         );
 
         setResult({ key: requestKey, status: "ready", arrivals, updatedAt });
-      } catch (err) {
+      } catch (error) {
         if (!active) {
           return;
         }
-        console.log("Home transit request failed:", err.message);
+        console.log("Home transit request failed:", error.message);
         setResult({ key: requestKey, status: "error", arrivals: [] });
       } finally {
         // refresh every 30 seconds, or 60 to save battery
