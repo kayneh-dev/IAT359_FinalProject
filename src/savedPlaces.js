@@ -1,26 +1,16 @@
 import { useCallback, useState } from "react";
 import { useFocusEffect } from "@react-navigation/native";
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  onSnapshot,
-  updateDoc,
-} from "firebase/firestore";
+import {addDoc, collection, deleteDoc, doc, onSnapshot, updateDoc,} from "firebase/firestore";
 import { db } from "./firebaseConfig";
 
-// default sfu locations
-
-// The campus addresses come from SFU's official campus information:
+// sfu campuses, built into the app and not saved to firestore
+// addresses from:
 // https://www.sfu.ca/students/enrolment-services/exams/study-spaces/building-and-locations.html
-// Coordinates are approximate campus/building reference points, not entrances.
-// OpenStreetMap contributors (https://www.openstreetmap.org/copyright):
-// Burnaby: https://mapcarta.com/35901122
-// Surrey: https://mapcarta.com/N384252960
-// Vancouver: https://mapcarta.com/W143682595
-// These shortcuts are bundled locally and never written to Firestore.
-
+// approximate coordinates from openstreetmap contributors
+// (https://www.openstreetmap.org/copyright):
+// burnaby: https://mapcarta.com/35901122
+// surrey: https://mapcarta.com/N384252960
+// vancouver: https://mapcarta.com/W143682595
 export const DEFAULT_PLACES = [
   {
     id: "campus-burnaby",
@@ -48,6 +38,7 @@ export const DEFAULT_PLACES = [
   },
 ];
 
+// categories the user can pick for a place
 export const PLACE_CATEGORIES = [
   { id: "home", label: "Home", icon: "home-outline" },
   { id: "work", label: "Work", icon: "briefcase-outline" },
@@ -56,26 +47,48 @@ export const PLACE_CATEGORIES = [
   { id: "other", label: "Other", icon: "location-outline" },
 ];
 
+// get the icon for a category
 export function placeIcon(category) {
-  return (
-    PLACE_CATEGORIES.find((item) => item.id === category)?.icon ||
-    "location-outline"
-  );
+  for (let i = 0; i < PLACE_CATEGORIES.length; i++) {
+    if (PLACE_CATEGORIES[i].id === category) {
+      return PLACE_CATEGORIES[i].icon;
+    }
+  }
+  return "location-outline";
 }
 
-// personal saved places
-
+// the saved places for this user in firestore
 function savedPlacesCollection(uid) {
-  if (!uid) throw new Error("Please sign in first.");
+  if (!uid) {
+    throw new Error("Please sign in first.");
+  }
   return collection(db, "users", uid, "savedPlaces");
 }
 
-// Validate both newly created places and records read from Firestore.
+// check that a place is valid and clean it up
 export function normalizePlace(place) {
-  const name = typeof place?.name === "string" ? place.name.trim() : "";
-  const address =
-    typeof place?.address === "string" ? place.address.trim() : "";
-  const { latitude, longitude } = place || {};
+  let name = "";
+  let address = "";
+  let latitude;
+  let longitude;
+  let category = "other";
+
+  if (place) {
+    if (typeof place.name === "string") {
+      name = place.name.trim();
+    }
+    if (typeof place.address === "string") {
+      address = place.address.trim();
+    }
+    latitude = place.latitude;
+    longitude = place.longitude;
+
+    for (let i = 0; i < PLACE_CATEGORIES.length; i++) {
+      if (PLACE_CATEGORIES[i].id === place.category) {
+        category = place.category;
+      }
+    }
+  }
 
   if (
     !name ||
@@ -92,14 +105,16 @@ export function normalizePlace(place) {
     throw new Error("Enter a name and select a valid location first.");
   }
 
-  const category = PLACE_CATEGORIES.some((item) => item.id === place.category)
-    ? place.category
-    : "other";
-
-  return { name, category, address, latitude, longitude };
+  return {
+    name: name,
+    category: category,
+    address: address,
+    latitude: latitude,
+    longitude: longitude,
+  };
 }
 
-// CREATE / UPDATE: Save only the fields that belong to the place.
+// add a new place, or update it if there is an id
 export async function savePlace(uid, place, editingId = null) {
   const data = normalizePlace(place);
   const ref = savedPlacesCollection(uid);
@@ -110,14 +125,12 @@ export async function savePlace(uid, place, editingId = null) {
   }
 }
 
-// DELETE: Commutes contain copies of the locations, so deleting a place
-// does not delete or change any previously saved commute.
+// delete a place, commutes keep their own copy so they don't change
 export async function removePlace(uid, id) {
   await deleteDoc(doc(savedPlacesCollection(uid), id));
 }
 
-// firestore sub hook
-
+// keeps the list of saved places up to date
 export function useSavedPlaces(uid) {
   const [result, setResult] = useState({
     uid: null,
@@ -128,31 +141,39 @@ export function useSavedPlaces(uid) {
 
   useFocusEffect(
     useCallback(() => {
-      if (!uid) return;
+      if (!uid) {
+        return;
+      }
       let active = true;
-      setResult({ uid, items: [], status: "loading" });
+      setResult({ uid: uid, items: [], status: "loading" });
 
-      // READ: Subscribe while Schedule is focused.
+      // listen for changes while the screen is open
       const unsubscribe = onSnapshot(
         savedPlacesCollection(uid),
         (snapshot) => {
-          if (!active) return;
+          if (!active) {
+            return;
+          }
           const items = [];
           snapshot.docs.forEach((item) => {
             try {
-              items.push({ ...normalizePlace(item.data()), id: item.id });
-            } catch {
-              // Do not offer malformed records as selectable locations.
+              const place = normalizePlace(item.data());
+              place.id = item.id;
+              items.push(place);
+            } catch (error) {
+              // skip places with bad data
               console.log("Invalid saved place record skipped.");
             }
           });
           items.sort((a, b) => a.name.localeCompare(b.name));
-          setResult({ uid, items, status: "ready" });
+          setResult({ uid: uid, items: items, status: "ready" });
         },
         (error) => {
-          if (!active) return;
+          if (!active) {
+            return;
+          }
           console.log("Saved places failed:", error.code || error.message);
-          setResult({ uid, items: [], status: "error" });
+          setResult({ uid: uid, items: [], status: "error" });
         },
       );
 
@@ -163,16 +184,38 @@ export function useSavedPlaces(uid) {
     }, [uid, retryNumber]),
   );
 
-  // Prevent the previous account's private places from being displayed.
-  const current = uid && result.uid === uid ? result : null;
+  // don't show places from a different account
+  let current = null;
+  if (uid && result.uid === uid) {
+    current = result;
+  }
+
+  let items = [];
+  if (current) {
+    items = current.items;
+  }
+
+  let loading = false;
+  if (uid) {
+    loading = !current || current.status === "loading";
+  }
+
+  let errorMessage = "";
+  if (!uid) {
+    errorMessage = "Please sign in to see saved places.";
+  } else if (current && current.status === "error") {
+    errorMessage = "Could not load your saved places.";
+  }
+
+  // changing this number makes the effect run again
+  function retry() {
+    setRetryNumber((value) => value + 1);
+  }
+
   return {
-    items: current?.items ?? [],
-    loading: !!uid && (!current || current.status === "loading"),
-    error: !uid
-      ? "Please sign in to see saved places."
-      : current?.status === "error"
-        ? "Could not load your saved places."
-        : "",
-    retry: () => setRetryNumber((value) => value + 1),
+    items: items,
+    loading: loading,
+    error: errorMessage,
+    retry: retry,
   };
 }

@@ -2,25 +2,29 @@ import GtfsRealtimeBindings from "gtfs-realtime-bindings";
 import { routeNames } from "./translinkRoutes";
 import lookups from "./translinkLookups.json";
 
-const { FeedMessage, TripDescriptor, TripUpdate } =
-  GtfsRealtimeBindings.transit_realtime;
+const realtime = GtfsRealtimeBindings.transit_realtime;
+const FeedMessage = realtime.FeedMessage;
+const TripDescriptor = realtime.TripDescriptor;
+const TripUpdate = realtime.TripUpdate;
 const tripStatus = TripDescriptor.ScheduleRelationship;
 const stopStatus = TripUpdate.StopTimeUpdate.ScheduleRelationship;
 
 // fetch translink feed and decode
-
 export async function fetchTranslinkFeed(endpoint, signal) {
-  const key = process.env.EXPO_PUBLIC_TRANSLINK_KEY?.trim();
+  let key = process.env.EXPO_PUBLIC_TRANSLINK_KEY;
+  if (key) {
+    key = key.trim();
+  }
   if (!key) {
     throw new Error("TransLink API key is missing.");
   }
 
   const url = "https://gtfsapi.translink.ca/v3/" + endpoint;
   const response = await fetch(url + "?apikey=" + encodeURIComponent(key), {
-    signal,
+    signal: signal,
   });
 
-  // An HTTP error body is not a protobuf feed.
+  // an error page can't be decoded
   if (!response.ok) {
     throw new Error("TransLink returned HTTP " + response.status);
   }
@@ -29,56 +33,81 @@ export async function fetchTranslinkFeed(endpoint, signal) {
   return FeedMessage.decode(new Uint8Array(buffer));
 }
 
-// upcoming arrivals and departures
-
-// GTFS timestamps are Unix seconds, sometimes represented as Long objects.
+// turn a feed time (in seconds) into milliseconds
 function eventTime(event) {
-  const seconds = Number(event?.time);
-  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : null;
+  if (!event) {
+    return null;
+  }
+  const seconds = Number(event.time);
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return seconds * 1000;
+  }
+  return null;
 }
 
-// Some versions of the bindings may not define every relationship enum.
+// some statuses might not exist in the library, so check first
 function matchesStatus(value, status) {
-  return status != null && value === status;
+  return status !== undefined && status !== null && value === status;
 }
 
+// get the next buses for a stop, mode is "arrival" or "departure"
 function getUpcomingTimes(feed, stopId, now, preferredRoute, mode) {
   const results = [];
-  const wantedStop = String(stopId ?? "").trim();
-  const wantedRoute = String(preferredRoute ?? "")
+  const wantedStop = String(stopId || "").trim();
+  const wantedRoute = String(preferredRoute || "")
     .trim()
     .toUpperCase();
-  if (!wantedStop) return results;
+  if (!wantedStop) {
+    return results;
+  }
 
-  for (const { id, isDeleted, tripUpdate } of feed.entity ?? []) {
-    const trip = tripUpdate?.trip;
+  const entities = feed.entity || [];
+  for (let i = 0; i < entities.length; i++) {
+    const entity = entities[i];
+    const tripUpdate = entity.tripUpdate;
+    if (entity.isDeleted || !tripUpdate || !tripUpdate.trip) {
+      continue;
+    }
 
-    // Ignore deleted entities and cancelled trips.
+    // skip cancelled trips
+    const trip = tripUpdate.trip;
     if (
-      isDeleted ||
-      !trip ||
       matchesStatus(trip.scheduleRelationship, tripStatus.CANCELED) ||
       matchesStatus(trip.scheduleRelationship, tripStatus.DELETED)
     ) {
       continue;
     }
 
-    const [staticRoute, headsign] =
-      lookups.labels[lookups.tripLabels[trip.tripId]] ?? [];
+    // route number and destination from the lookup file
+    const label = lookups.labels[lookups.tripLabels[trip.tripId]];
+    let staticRoute;
+    let headsign;
+    if (label) {
+      staticRoute = label[0];
+      headsign = label[1];
+    }
     const route =
       routeNames[trip.routeId] || staticRoute || trip.routeId || "Bus";
 
-    // Filter the preferred route BEFORE limiting the number of results.
+    // filter by route before keeping only five
     if (wantedRoute && String(route).toUpperCase() !== wantedRoute) {
       continue;
     }
 
-    for (const stop of tripUpdate.stopTimeUpdate ?? []) {
-      const assignedStopId = stop.stopTimeProperties?.assignedStopId;
-      const actualStopId = assignedStopId || stop.stopId;
+    const stops = tripUpdate.stopTimeUpdate || [];
+    for (let j = 0; j < stops.length; j++) {
+      const stop = stops[j];
+
+      let actualStopId = stop.stopId;
+      let stopHeadsign = "";
+      if (stop.stopTimeProperties) {
+        actualStopId =
+          stop.stopTimeProperties.assignedStopId || actualStopId;
+        stopHeadsign = stop.stopTimeProperties.stopHeadsign;
+      }
 
       if (
-        String(actualStopId ?? "") !== wantedStop ||
+        String(actualStopId || "") !== wantedStop ||
         matchesStatus(stop.scheduleRelationship, stopStatus.SKIPPED) ||
         matchesStatus(stop.scheduleRelationship, stopStatus.NO_DATA)
       ) {
@@ -88,43 +117,46 @@ function getUpcomingTimes(feed, stopId, now, preferredRoute, mode) {
       const arrivalTime = eventTime(stop.arrival);
       const departureTime = eventTime(stop.departure);
 
-      // Map prioritizes arrivals; Home prioritizes departures.
-      // If the preferred event is missing, label the other event accurately.
-      const time =
-        mode === "departure"
-          ? (departureTime ?? arrivalTime)
-          : (arrivalTime ?? departureTime);
-      const kind =
-        mode === "departure"
-          ? departureTime !== null
-            ? "departure"
-            : "arrival"
-          : arrivalTime !== null
-            ? "arrival"
-            : "departure";
+      // use the time we want, or the other one if it's missing
+      let time = arrivalTime;
+      let kind = "arrival";
+      if (mode === "departure") {
+        time = departureTime;
+        kind = "departure";
+        if (departureTime === null) {
+          time = arrivalTime;
+          kind = "arrival";
+        }
+      } else if (arrivalTime === null) {
+        time = departureTime;
+        kind = "departure";
+      }
 
-      // Do not infer times from delay-only updates without static stop_times.
-      if (time === null || time < now) continue;
+      // skip missing or past times
+      if (time === null || time < now) {
+        continue;
+      }
+
+      let tripHeadsign = "";
+      if (tripUpdate.tripProperties) {
+        tripHeadsign = tripUpdate.tripProperties.tripHeadsign;
+      }
 
       results.push({
-        id: id + ":" + stop.stopSequence,
-        route,
-        destination:
-          stop.stopTimeProperties?.stopHeadsign ||
-          tripUpdate.tripProperties?.tripHeadsign ||
-          headsign ||
-          "",
-        time,
-        kind,
+        id: entity.id + ":" + stop.stopSequence,
+        route: route,
+        destination: stopHeadsign || tripHeadsign || headsign || "",
+        time: time,
+        kind: kind,
       });
     }
   }
 
-  // Return the next five matching predictions in chronological order.
+  // the next five, soonest first
   return results.sort((a, b) => a.time - b.time).slice(0, 5);
 }
 
-// Preserve the original MapScreen function and arguments.
+// used by the map screen
 export function getUpcomingArrivals(
   feed,
   stopId,
@@ -134,7 +166,7 @@ export function getUpcomingArrivals(
   return getUpcomingTimes(feed, stopId, now, preferredRoute, "arrival");
 }
 
-// HomeScreen uses actual departure times when the feed provides them.
+// used by the home screen
 export function getUpcomingDepartures(
   feed,
   stopId,

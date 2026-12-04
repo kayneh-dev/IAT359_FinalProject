@@ -1,3 +1,4 @@
+// metro vancouver cities and their coordinates
 export const cities = [
   { name: "Burnaby", lat: 49.26636, lng: -122.95263 },
   { name: "Coquitlam", lat: 49.2846, lng: -122.78217 },
@@ -19,13 +20,14 @@ export const cities = [
   { name: "White Rock", lat: 49.02049, lng: -122.79507 },
 ];
 
-// returns the closest city name, or null if none are nearby
+// get the closest city name, or null if none are nearby
 export function findClosestCity(lat, lng) {
   let closestName = null;
   // ignore cities more than about 50 km away
   let closestDistance = 0.45;
 
-  cities.forEach((city) => {
+  for (let i = 0; i < cities.length; i++) {
+    const city = cities[i];
     const latDifference = city.lat - lat;
     // longitude degrees are shorter than latitude degrees here
     const lngDifference = (city.lng - lng) * 0.65;
@@ -37,7 +39,7 @@ export function findClosestCity(lat, lng) {
       closestName = city.name;
       closestDistance = distance;
     }
-  });
+  }
 
   return closestName;
 }

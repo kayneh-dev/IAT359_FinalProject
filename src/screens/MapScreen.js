@@ -1,17 +1,38 @@
+import { useIsFocused } from "@react-navigation/native";
+import { useState, useRef, useEffect } from "react";
+import {
+  AppState,
+  Alert,
+  Text,
+  ActivityIndicator,
+  View,
+  Pressable,
+  ScrollView,
+} from "react-native";
 import * as Location from "expo-location";
 import * as Battery from "expo-battery";
-import { useIsFocused } from "@react-navigation/native";
-import { useEffect, useRef, useState } from "react";
-import {ActivityIndicator, Alert, AppState, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,} from "react-native";
-import MapView, { Marker } from "react-native-maps";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
-import { firebase_auth } from "../firebaseConfig";
-import { useAppTheme } from "../theme";
+import MapView, { Marker } from "react-native-maps";
+import { validCoordinates } from "../coordinates";
 import { defaultPreferences, formatTimestamp } from "../units";
+import { useAppTheme } from "../theme";
+import createStyles from "../styles/mapStyles";
+import { firebase_auth } from "../firebaseConfig";
+import {
+  useSavedStops,
+  saveFavourite,
+  removeFavourite,
+} from "../savedStops";
+import {
+  getTranslinkStop,
+  getNearbyTranslinkStops,
+} from "../translinkStops";
+import {
+  fetchTranslinkFeed,
+  getUpcomingArrivals,
+} from "../translinkRealtime";
 import { routeNames } from "../translinkRoutes";
-import { fetchTranslinkFeed, getUpcomingArrivals } from "../translinkRealtime";
-import { getNearbyTranslinkStops, getTranslinkStop } from "../translinkStops";
-import { useSavedStops, saveFavourite, removeFavourite } from "../savedStops";
+import SaveStopForm from "../components/map/SaveStopForm";
 
 // default map area if gps is unavailable
 const defaultRegion = {
@@ -21,22 +42,18 @@ const defaultRegion = {
   longitudeDelta: 0.04,
 };
 
-// check that the coordinates are valid
-function validCoordinates(lat, lng) {
-  return (
-    Number.isFinite(lat) &&
-    Number.isFinite(lng) &&
-    Math.abs(lat) <= 90 &&
-    Math.abs(lng) <= 180
-  );
-}
-
 // check if two stops are the same one
 function isSameStop(first, second) {
-  if (!first || !second) return false;
+  if (!first || !second) {
+    return false;
+  }
   // compare stop numbers first
-  if (first.ref && second.ref) return String(first.ref) === String(second.ref);
-  if (first.stopId && second.stopId) return first.stopId === second.stopId;
+  if (first.ref && second.ref) {
+    return String(first.ref) === String(second.ref);
+  }
+  if (first.stopId && second.stopId) {
+    return first.stopId === second.stopId;
+  }
   return (
     validCoordinates(first.lat, first.lng) &&
     first.lat === second.lat &&
@@ -46,7 +63,9 @@ function isSameStop(first, second) {
 
 // don't use a feed older than 5 minutes
 function isFeedOld(feed) {
-  if (!feed.header) return false;
+  if (!feed.header) {
+    return false;
+  }
   const timestamp = Number(feed.header.timestamp);
   return (
     Number.isFinite(timestamp) &&
@@ -133,7 +152,9 @@ export default function MapScreen({ preferences = defaultPreferences }) {
 
   // get the location and nearby stops
   async function updateLocation() {
-    if (locatingRef.current) return;
+    if (locatingRef.current) {
+      return;
+    }
     locatingRef.current = true;
     setLocating(true);
     setLocationError("");
@@ -157,9 +178,12 @@ export default function MapScreen({ preferences = defaultPreferences }) {
       });
       const latitude = location.coords.latitude;
       const longitude = location.coords.longitude;
-      if (!validCoordinates(latitude, longitude))
+      if (!validCoordinates(latitude, longitude)) {
         throw new Error("Invalid coordinates.");
-      if (!locationMounted.current) return;
+      }
+      if (!locationMounted.current) {
+        return;
+      }
 
       setCurrentLocation(location);
       setRegion({
@@ -180,7 +204,9 @@ export default function MapScreen({ preferences = defaultPreferences }) {
       }
     } finally {
       locatingRef.current = false;
-      if (locationMounted.current) setLocating(false);
+      if (locationMounted.current) {
+        setLocating(false);
+      }
     }
   }
 
@@ -216,7 +242,9 @@ export default function MapScreen({ preferences = defaultPreferences }) {
 
   // update the countdown every 15 seconds
   useEffect(() => {
-    if (!activeScreen || !stopId) return;
+    if (!activeScreen || !stopId) {
+      return;
+    }
     setClock(Date.now());
     const timer = setInterval(() => setClock(Date.now()), 15000);
     return () => clearInterval(timer);
@@ -232,7 +260,9 @@ export default function MapScreen({ preferences = defaultPreferences }) {
   }, [lat, lng, activeScreen]);
 
   useEffect(() => {
-    if (!activeScreen || !validCoordinates(lat, lng)) return;
+    if (!activeScreen || !validCoordinates(lat, lng)) {
+      return;
+    }
 
     let active = true;
     let timer;
@@ -246,9 +276,15 @@ export default function MapScreen({ preferences = defaultPreferences }) {
 
       try {
         const feed = await fetchTranslinkFeed("gtfsposition", controller.signal);
-        if (!active) return;
-        if (controller.signal.aborted) throw new Error("Request timed out.");
-        if (isFeedOld(feed)) throw new Error("TransLink feed is out of date.");
+        if (!active) {
+          return;
+        }
+        if (controller.signal.aborted) {
+          throw new Error("Request timed out.");
+        }
+        if (isFeedOld(feed)) {
+          throw new Error("TransLink feed is out of date.");
+        }
 
         const list = [];
         const entities = feed.entity || [];
@@ -309,7 +345,9 @@ export default function MapScreen({ preferences = defaultPreferences }) {
     // stop loading when leaving the screen
     return () => {
       active = false;
-      if (controller) controller.abort();
+      if (controller) {
+        controller.abort();
+      }
       clearTimeout(timer);
       clearTimeout(timeout);
     };
@@ -321,7 +359,9 @@ export default function MapScreen({ preferences = defaultPreferences }) {
   }, [stopId, activeScreen]);
 
   useEffect(() => {
-    if (!activeScreen || !stopId) return;
+    if (!activeScreen || !stopId) {
+      return;
+    }
 
     let active = true;
     let timer;
@@ -338,9 +378,15 @@ export default function MapScreen({ preferences = defaultPreferences }) {
           "gtfsrealtime",
           controller.signal,
         );
-        if (!active) return;
-        if (controller.signal.aborted) throw new Error("Request timed out.");
-        if (isFeedOld(feed)) throw new Error("TransLink feed is out of date.");
+        if (!active) {
+          return;
+        }
+        if (controller.signal.aborted) {
+          throw new Error("Request timed out.");
+        }
+        if (isFeedOld(feed)) {
+          throw new Error("TransLink feed is out of date.");
+        }
 
         const now = Date.now();
         setClock(now);
@@ -368,7 +414,9 @@ export default function MapScreen({ preferences = defaultPreferences }) {
     // stop loading when the stop changes or leaving the screen
     return () => {
       active = false;
-      if (controller) controller.abort();
+      if (controller) {
+        controller.abort();
+      }
       clearTimeout(timer);
       clearTimeout(timeout);
     };
@@ -388,7 +436,9 @@ export default function MapScreen({ preferences = defaultPreferences }) {
   }
 
   function openSaveForm(stop, favourite = null) {
-    if (busy || !uid || writeLock.current) return;
+    if (busy || !uid || writeLock.current) {
+      return;
+    }
     if (!favourite && (!stop || !getTranslinkStop(stop.ref))) {
       Alert.alert(
         "Stop unavailable",
@@ -411,7 +461,9 @@ export default function MapScreen({ preferences = defaultPreferences }) {
   }
 
   function closeSaveForm() {
-    if (writeLock.current) return;
+    if (writeLock.current) {
+      return;
+    }
     setFormStop(null);
     setEditingId(null);
     setCustomName("");
@@ -419,7 +471,9 @@ export default function MapScreen({ preferences = defaultPreferences }) {
   }
 
   async function submitFavourite() {
-    if (!formStop || !uid || busy || writeLock.current) return;
+    if (!formStop || !uid || busy || writeLock.current) {
+      return;
+    }
     writeLock.current = true;
     setSaving(true);
 
@@ -444,7 +498,9 @@ export default function MapScreen({ preferences = defaultPreferences }) {
   }
 
   function confirmDelete(fav) {
-    if (busy || !uid || writeLock.current) return;
+    if (busy || !uid || writeLock.current) {
+      return;
+    }
     Alert.alert(
       "Remove saved stop?",
       "Remove " +
@@ -462,7 +518,9 @@ export default function MapScreen({ preferences = defaultPreferences }) {
   }
 
   async function deleteFavourite(id) {
-    if (!uid || writeLock.current) return;
+    if (!uid || writeLock.current) {
+      return;
+    }
     writeLock.current = true;
     setDeletingId(id);
     try {
@@ -935,14 +993,6 @@ export default function MapScreen({ preferences = defaultPreferences }) {
     noticeText = "Getting current location...";
   }
 
-  // text for the save button in the form
-  let saveButtonText = "Save changes";
-  if (saving) {
-    saveButtonText = "Saving...";
-  } else if (editingId === null) {
-    saveButtonText = "Save stop";
-  }
-
   // battery icon and text for the top panel
   let batteryIcon = "battery-full-outline";
   let batteryColor = accent;
@@ -954,25 +1004,6 @@ export default function MapScreen({ preferences = defaultPreferences }) {
   let powerText = "Low battery";
   if (palette.powerSaving) {
     powerText = "Power saving mode";
-  }
-
-  // text shown in the save and edit form
-  let formTitle = "Edit saved stop";
-  if (editingId === null) {
-    formTitle = "Save bus stop";
-  }
-
-  let formName = "Bus stop";
-  let formRef = "";
-  let formRoutes = "Unavailable";
-  if (formStop) {
-    formRef = formStop.ref;
-    if (formStop.name) {
-      formName = formStop.name;
-    }
-    if (formStop.routes) {
-      formRoutes = formStop.routes;
-    }
   }
 
   // saved stops get a gold pin, so leave them out here
@@ -1103,367 +1134,17 @@ export default function MapScreen({ preferences = defaultPreferences }) {
       </View>
 
       {/* save and edit form */}
-      <Modal
-        visible={formStop !== null}
-        transparent
-        animationType={palette.powerSaving ? "none" : "fade"}
-        onRequestClose={closeSaveForm}
-      >
-        <KeyboardAvoidingView
-          style={styles.modalBackdrop}
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-        >
-          <View style={styles.modalCard}>
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-            >
-              <View style={styles.detailsHeader}>
-                <Text style={styles.modalTitle}>
-                  {formTitle}
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Close save form"
-                  disabled={saving}
-                  onPress={closeSaveForm}
-                  style={styles.iconButton}
-                >
-                  <Ionicons
-                    name="close-outline"
-                    size={25}
-                    color={palette.muted}
-                  />
-                </Pressable>
-              </View>
-              <View style={[styles.formStop, { backgroundColor: tint }]}>
-                <Text style={styles.favouriteTitle}>
-                  {formName}
-                </Text>
-                <Text style={styles.smallText}>
-                  Stop #{formRef} · Routes: {formRoutes}
-                </Text>
-              </View>
-              <Text style={styles.fieldLabel}>Custom name (optional)</Text>
-              <TextInput
-                accessibilityLabel="Custom stop name"
-                style={styles.input}
-                placeholder="e.g. School bus"
-                placeholderTextColor={palette.placeholder}
-                keyboardAppearance={palette.powerSaving ? "dark" : "light"}
-                value={customName}
-                onChangeText={setCustomName}
-                maxLength={60}
-                editable={!saving}
-              />
-              <Text style={styles.smallText}>
-                Leave blank to use the official stop name.
-              </Text>
-              <Text style={styles.fieldLabel}>Description (optional)</Text>
-              <TextInput
-                accessibilityLabel="Stop description"
-                style={[styles.input, styles.descriptionInput]}
-                placeholder="e.g. My usual bus to SFU"
-                placeholderTextColor={palette.placeholder}
-                keyboardAppearance={palette.powerSaving ? "dark" : "light"}
-                value={description}
-                onChangeText={setDescription}
-                maxLength={240}
-                multiline
-                editable={!saving}
-              />
-              <Text style={styles.smallText}>
-                Your saved stops are available in Schedule when choosing a
-                boarding stop.
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                disabled={saving}
-                onPress={submitFavourite}
-                style={[
-                  styles.primaryButton,
-                  { backgroundColor: palette.primary },
-                  saving && styles.dimmed,
-                ]}
-              >
-                {saving && <ActivityIndicator color="white" />}
-                <Text style={styles.primaryText}>
-                  {saveButtonText}
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                disabled={saving}
-                onPress={closeSaveForm}
-                style={[styles.textButton, styles.cancelButton]}
-              >
-                <Text style={[styles.linkText, { color: dark }]}>Cancel</Text>
-              </Pressable>
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      <SaveStopForm
+        formStop={formStop}
+        editingId={editingId}
+        customName={customName}
+        setCustomName={setCustomName}
+        description={description}
+        setDescription={setDescription}
+        saving={saving}
+        onClose={closeSaveForm}
+        onSave={submitFavourite}
+      />
     </View>
   );
-}
-
-// styles use the theme colors
-function createStyles(palette) {
-  return StyleSheet.create({
-    container: { flex: 1, backgroundColor: palette.background },
-    map: { flex: 1 },
-    flex: { flex: 1, minWidth: 0 },
-    dimmed: { opacity: 0.55 },
-    topPanel: {
-      position: "absolute",
-      top: 60,
-      left: 16,
-      right: 16,
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 8,
-    },
-    statusCard: {
-      flex: 1,
-      backgroundColor: palette.surface,
-      borderRadius: 12,
-      padding: 10,
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 8,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: palette.border,
-    },
-    batteryText: { fontSize: 13, color: palette.text, fontWeight: "700" },
-    locateButton: {
-      backgroundColor: palette.surface,
-      borderRadius: 12,
-      width: 46,
-      height: 46,
-      alignItems: "center",
-      justifyContent: "center",
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: palette.border,
-    },
-    statusNotice: {
-      position: "absolute",
-      top: 136,
-      left: 16,
-      right: 16,
-      backgroundColor: palette.surface,
-      padding: 10,
-      borderRadius: 10,
-      gap: 4,
-    },
-
-    // bottom card and stop details
-    card: {
-      position: "absolute",
-      left: 16,
-      right: 16,
-      bottom: 16,
-      height: "43%",
-      backgroundColor: palette.surface,
-      borderRadius: 20,
-      padding: 14,
-      elevation: 4,
-      shadowColor: "#000",
-      shadowOpacity: 0.15,
-      shadowRadius: 10,
-      shadowOffset: { width: 0, height: 3 },
-    },
-    detailsCard: { height: "52%" },
-    detailsHeader: {
-      flexDirection: "row",
-      alignItems: "flex-start",
-      gap: 8,
-      marginBottom: 8,
-    },
-    sectionHeader: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: 6,
-      marginTop: 4,
-      marginBottom: 8,
-    },
-    heading: {
-      fontSize: 16,
-      fontWeight: "700",
-      color: palette.text,
-      marginVertical: 4,
-    },
-    stopName: { fontSize: 17, fontWeight: "700", color: palette.text },
-    alias: { fontSize: 16, fontWeight: "700", marginBottom: 3 },
-    smallText: { fontSize: 12, color: palette.muted, marginTop: 2 },
-    emptyText: {
-      fontSize: 13,
-      color: palette.muted,
-      lineHeight: 18,
-      marginBottom: 8,
-    },
-    description: {
-      color: palette.muted,
-      fontSize: 13,
-      lineHeight: 18,
-      marginVertical: 5,
-    },
-    arrivalRow: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 9,
-      paddingVertical: 11,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderColor: palette.border,
-    },
-    routeBadge: {
-      borderRadius: 8,
-      paddingVertical: 5,
-      paddingHorizontal: 9,
-      fontWeight: "700",
-      minWidth: 38,
-      textAlign: "center",
-    },
-    destination: { color: palette.text, fontSize: 13, fontWeight: "600" },
-    buttonText: {
-      fontSize: 15,
-      fontWeight: "700",
-      fontVariant: ["tabular-nums"],
-    },
-    attribution: {
-      color: palette.muted,
-      fontSize: 10,
-      lineHeight: 13,
-      marginTop: 8,
-    },
-
-    // saved and nearby stops
-    favouriteCard: {
-      borderRadius: 12,
-      backgroundColor: palette.surfaceAlt,
-      padding: 10,
-      marginBottom: 8,
-    },
-    favouriteHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
-    favouriteTitle: { fontSize: 14, fontWeight: "700", color: palette.text },
-    stopIcon: {
-      width: 35,
-      height: 35,
-      borderRadius: 10,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    nearbyRow: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 8,
-      paddingVertical: 10,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderColor: palette.border,
-    },
-    nearbyTitle: { fontSize: 13, fontWeight: "600", color: palette.text },
-    savedStatus: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: 5,
-      marginTop: 12,
-    },
-    actions: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 7,
-      marginTop: 5,
-    },
-    actionButton: {
-      flex: 1,
-      minHeight: 44,
-      borderRadius: 10,
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: 5,
-    },
-    removeButton: {
-      borderWidth: 1,
-      borderColor: palette.dangerBorder,
-      backgroundColor: palette.surface,
-    },
-    removeText: { fontSize: 12, color: palette.danger, fontWeight: "600" },
-    iconButton: {
-      minWidth: 44,
-      minHeight: 44,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    textButton: { flexGrow: 1, minHeight: 44, justifyContent: "center" },
-    linkText: { fontSize: 13, fontWeight: "700" },
-    primaryButton: {
-      minHeight: 48,
-      borderRadius: 12,
-      alignItems: "center",
-      justifyContent: "center",
-      flexDirection: "row",
-      gap: 8,
-      marginTop: 12,
-      padding: 10,
-    },
-    primaryText: { color: palette.onPrimary, fontWeight: "700", fontSize: 14 },
-
-    // save and edit form
-    modalBackdrop: {
-      flex: 1,
-      backgroundColor: "#00000066",
-      justifyContent: "center",
-      padding: 20,
-    },
-    modalCard: {
-      backgroundColor: palette.surface,
-      borderRadius: 20,
-      padding: 16,
-      maxHeight: "90%",
-    },
-    modalTitle: {
-      flex: 1,
-      fontSize: 20,
-      fontWeight: "700",
-      color: palette.text,
-      paddingTop: 8,
-    },
-    formStop: { padding: 10, borderRadius: 10, marginBottom: 6 },
-    fieldLabel: {
-      fontSize: 13,
-      fontWeight: "600",
-      color: palette.text,
-      marginTop: 12,
-      marginBottom: 5,
-    },
-    input: {
-      minHeight: 46,
-      backgroundColor: palette.surfaceAlt,
-      color: palette.text,
-      padding: 10,
-      borderWidth: 1,
-      borderColor: palette.border,
-      borderRadius: 10,
-      fontSize: 15,
-    },
-    descriptionInput: { minHeight: 80, textAlignVertical: "top" },
-    cancelButton: { alignItems: "center" },
-
-    // live bus marker
-    bus: {
-      alignItems: "center",
-      backgroundColor: palette.surface,
-      borderRadius: 3,
-      paddingHorizontal: 1,
-    },
-    busIcon: { fontSize: 11, lineHeight: 13 },
-    busText: {
-      color: palette.text,
-      fontSize: 7,
-      fontWeight: "bold",
-      lineHeight: 8,
-    },
-  });
 }

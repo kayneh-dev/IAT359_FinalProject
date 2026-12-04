@@ -5,7 +5,7 @@ import {
 } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { onAuthStateChanged } from "firebase/auth";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, View } from "react-native";
 import { firebase_auth } from "./src/firebaseConfig";
 
@@ -23,51 +23,53 @@ const Stack = createNativeStackNavigator();
 export default function App() {
   const [user, setUser] = useState(null);
   const [themeKey, setThemeKey] = useState("red");
-  const color = themes[themeKey];
 
-  // Keep the teammate's device-wide preferences and existing storage keys.
+  // user preferences, saved on the phone
   const [preferences, setPreferences] = useState(defaultPreferences);
   const preferencesRef = useRef(defaultPreferences);
   const [preferencesReady, setPreferencesReady] = useState(false);
   const [systemLowPower, setSystemLowPower] = useState(false);
   const [powerReady, setPowerReady] = useState(false);
 
-  // The manual switch and system setting are independent. Never store the
-  // detected device setting in AsyncStorage or change the phone's setting.
+  // power saving is on if the switch or the phone's low power mode is on
   const powerSaving = preferences.powerSaving || systemLowPower;
-  const palette = useMemo(
-    () => ({ ...getAppPalette(themeKey, powerSaving), systemLowPower }),
-    [themeKey, powerSaving, systemLowPower],
-  );
-  const navigationTheme = useMemo(
-    () => ({
-      ...(powerSaving ? DarkTheme : DefaultTheme),
-      colors: {
-        ...(powerSaving ? DarkTheme : DefaultTheme).colors,
-        primary: palette.accent,
-        background: palette.background,
-        card: palette.surface,
-        text: palette.text,
-        border: palette.border,
-        notification: palette.danger,
-      },
-    }),
-    [palette, powerSaving],
-  );
+  const palette = getAppPalette(themeKey, powerSaving);
+  palette.systemLowPower = systemLowPower;
 
-  // Detect the phone's Low Power Mode at launch, when it changes, and when
-  // returning from the phone's Settings / Control Center.
+  // colours for react navigation
+  let baseTheme = DefaultTheme;
+  if (powerSaving) {
+    baseTheme = DarkTheme;
+  }
+  const navigationTheme = {
+    ...baseTheme,
+    colors: {
+      ...baseTheme.colors,
+      primary: palette.accent,
+      background: palette.background,
+      card: palette.surface,
+      text: palette.text,
+      border: palette.border,
+      notification: palette.danger,
+    },
+  };
+
+  // watch the phone's low power mode
   useEffect(() => {
     let active = true;
     let revision = 0;
     let subscription;
-    // A native API failure must not leave the entire app on its loading screen.
+    // don't stay on the loading screen if this never answers
     const startupTimeout = setTimeout(() => {
-      if (active) setPowerReady(true);
+      if (active) {
+        setPowerReady(true);
+      }
     }, 2500);
 
     function applySystemMode(enabled) {
-      if (!active) return;
+      if (!active) {
+        return;
+      }
       clearTimeout(startupTimeout);
       setSystemLowPower(enabled === true);
       setPowerReady(true);
@@ -77,9 +79,11 @@ export default function App() {
       const request = ++revision;
       try {
         const enabled = await Battery.isLowPowerModeEnabledAsync();
-        if (active && request === revision) applySystemMode(enabled);
+        if (active && request === revision) {
+          applySystemMode(enabled);
+        }
       } catch (error) {
-        // Unsupported devices can still use the manual switch.
+        // the manual switch still works on unsupported phones
         if (active && request === revision) {
           clearTimeout(startupTimeout);
           setPowerReady(true);
@@ -90,7 +94,7 @@ export default function App() {
 
     try {
       subscription = Battery.addLowPowerModeListener((event) => {
-        // A newer event must not be overwritten by an older async read.
+        // ignore any older check that is still running
         revision += 1;
         applySystemMode(event.lowPowerMode);
       });
@@ -98,46 +102,63 @@ export default function App() {
       console.log("Device power mode listener unavailable", error.message);
     }
     const appSubscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") refreshSystemMode();
+      if (state === "active") {
+        refreshSystemMode();
+      }
     });
     refreshSystemMode();
 
     return () => {
       active = false;
       clearTimeout(startupTimeout);
-      subscription?.remove();
+      if (subscription) {
+        subscription.remove();
+      }
       appSubscription.remove();
     };
   }, []);
 
+  // load the saved theme and preferences
   useEffect(() => {
     let active = true;
-    // Load both values before the screens can change them.
-    const loadTheme = AsyncStorage.getItem("themeKey")
-      .then((saved) => {
-        if (active && saved && Object.hasOwn(themes, saved)) setThemeKey(saved);
-      })
-      .catch((e) => console.log("Failed to load theme", e));
 
-    const loadPreferences = AsyncStorage.getItem("preferences")
-      .then((saved) => {
-        if (!active || !saved) return;
-        const restored = normalizePreferences(JSON.parse(saved));
-        preferencesRef.current = restored;
-        setPreferences(restored);
-      })
-      .catch((e) => console.log("Failed to load preferences", e));
+    async function loadSaved() {
+      try {
+        const savedTheme = await AsyncStorage.getItem("themeKey");
+        if (active && savedTheme && Object.hasOwn(themes, savedTheme)) {
+          setThemeKey(savedTheme);
+        }
+      } catch (error) {
+        console.log("Failed to load theme", error);
+      }
 
-    Promise.all([loadTheme, loadPreferences]).then(() => {
-      if (active) setPreferencesReady(true);
-    });
+      try {
+        const saved = await AsyncStorage.getItem("preferences");
+        if (active && saved) {
+          const restored = normalizePreferences(JSON.parse(saved));
+          preferencesRef.current = restored;
+          setPreferences(restored);
+        }
+      } catch (error) {
+        console.log("Failed to load preferences", error);
+      }
+
+      if (active) {
+        setPreferencesReady(true);
+      }
+    }
+
+    loadSaved();
+
     return () => {
       active = false;
     };
   }, []);
 
   function changeTheme(key) {
-    if (!Object.hasOwn(themes, key)) return;
+    if (!Object.hasOwn(themes, key)) {
+      return;
+    }
     setThemeKey(key);
     AsyncStorage.setItem("themeKey", key).catch((e) =>
       console.log("Failed to save theme", e),
@@ -145,12 +166,13 @@ export default function App() {
   }
 
   function changePreference(name, value) {
-    // The ref prevents rapid changes from overwriting another preference.
-    if (!Object.hasOwn(defaultPreferences, name)) return;
-    const updated = normalizePreferences({
-      ...preferencesRef.current,
-      [name]: value,
-    });
+    if (!Object.hasOwn(defaultPreferences, name)) {
+      return;
+    }
+    // use the ref so quick changes don't overwrite each other
+    const changed = { ...preferencesRef.current };
+    changed[name] = value;
+    const updated = normalizePreferences(changed);
     preferencesRef.current = updated;
     setPreferences(updated);
     AsyncStorage.setItem("preferences", JSON.stringify(updated)).catch((e) =>
@@ -159,7 +181,7 @@ export default function App() {
   }
 
   useEffect(() => {
-    // login check (null = logged out); remove the listener on unmount.
+    // check if someone is logged in, null means logged out
     return onAuthStateChanged(firebase_auth, setUser);
   }, []);
 
@@ -199,7 +221,6 @@ export default function App() {
                 {() => (
                   <MainTabs
                     themeKey={themeKey}
-                    color={color}
                     setThemeKey={changeTheme}
                     preferences={preferences}
                     changePreference={changePreference}
@@ -207,12 +228,12 @@ export default function App() {
                 )}
               </Stack.Screen>
               <Stack.Screen name="EditName" options={{ headerShown: false }}>
-                {(props) => <EditNameScreen {...props} color={color} />}
+                {(props) => <EditNameScreen {...props} />}
               </Stack.Screen>
             </>
           ) : (
             <Stack.Screen name="SignIn" options={{ headerShown: false }}>
-              {() => <SignInScreen color={color} />}
+              {() => <SignInScreen />}
             </Stack.Screen>
           )}
         </Stack.Navigator>

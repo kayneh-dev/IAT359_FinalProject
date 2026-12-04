@@ -9,7 +9,7 @@ import SettingsScreen from "./screens/SettingsScreen";
 
 const Tab = createBottomTabNavigator();
 
-// Each key matches the name prop of a Tab.Screen below.
+// icon for each tab, the names match the Tab.Screen names
 const tabIcons = {
   Home: "home",
   Map: "map",
@@ -19,7 +19,6 @@ const tabIcons = {
 
 export default function MainTabs({
   themeKey,
-  color,
   setThemeKey,
   preferences,
   changePreference,
@@ -29,7 +28,7 @@ export default function MainTabs({
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
-        // React Navigation passes the active or inactive tint to tabBarIcon.
+        // colors for the selected and unselected tabs
         tabBarActiveTintColor: palette.accent,
         tabBarInactiveTintColor: palette.muted,
         tabBarStyle: {
@@ -38,12 +37,11 @@ export default function MainTabs({
         },
         sceneStyle: { backgroundColor: palette.background },
         tabBarIcon: ({ focused, color: iconColor, size }) => {
-          // route.name looks up the base icon for this tab.
-          // The selected tab uses the filled icon, and the others use outlines.
+          // filled icon for the selected tab, outline for the others
           const icon = tabIcons[route.name];
           return (
             <Ionicons
-              name={focused ? icon : `${icon}-outline`}
+              name={focused ? icon : icon + "-outline"}
               color={iconColor}
               size={size}
             />
@@ -52,21 +50,18 @@ export default function MainTabs({
       })}
     >
       <Tab.Screen name="Home">
-        {(props) => (
-          <HomeScreen {...props} color={color} preferences={preferences} />
-        )}
+        {(props) => <HomeScreen {...props} preferences={preferences} />}
       </Tab.Screen>
       <Tab.Screen name="Map">
-        {() => <MapScreen color={color} preferences={preferences} />}
+        {() => <MapScreen preferences={preferences} />}
       </Tab.Screen>
       <Tab.Screen name="Schedule">
-        {() => <ScheduleScreen color={color} preferences={preferences} />}
+        {() => <ScheduleScreen preferences={preferences} />}
       </Tab.Screen>
       <Tab.Screen name="Settings">
         {() => (
           <SettingsScreen
             themeKey={themeKey}
-            color={color}
             setThemeKey={setThemeKey}
             preferences={preferences}
             changePreference={changePreference}

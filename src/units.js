@@ -1,26 +1,49 @@
 import { cities } from "./cities";
 
+// settings used before the user changes anything
 export const defaultPreferences = {
   tempUnit: "C",
   windUnit: "km/h",
   timeFormat: "24h",
-  // "Auto" = use the device location
+  // "Auto" means use the device location
   city: "Auto",
-  // Manual app power saving; device Low Power Mode is detected separately.
+  // the app's own switch, not the phone's low power mode
   powerSaving: false,
 };
 
-// Validate preferences restored from AsyncStorage without changing their keys.
+// check saved preferences, use the default for anything invalid
 export function normalizePreferences(saved) {
-  return {
-    tempUnit: saved?.tempUnit === "F" ? "F" : "C",
-    windUnit: saved?.windUnit === "mph" ? "mph" : "km/h",
-    timeFormat: saved?.timeFormat === "12h" ? "12h" : "24h",
-    powerSaving: saved?.powerSaving === true,
-    city: cities.some((city) => city.name === saved?.city)
-      ? saved.city
-      : "Auto",
+  const result = {
+    tempUnit: "C",
+    windUnit: "km/h",
+    timeFormat: "24h",
+    powerSaving: false,
+    city: "Auto",
   };
+
+  if (!saved) {
+    return result;
+  }
+
+  if (saved.tempUnit === "F") {
+    result.tempUnit = "F";
+  }
+  if (saved.windUnit === "mph") {
+    result.windUnit = "mph";
+  }
+  if (saved.timeFormat === "12h") {
+    result.timeFormat = "12h";
+  }
+  if (saved.powerSaving === true) {
+    result.powerSaving = true;
+  }
+  for (let i = 0; i < cities.length; i++) {
+    if (cities[i].name === saved.city) {
+      result.city = saved.city;
+    }
+  }
+
+  return result;
 }
 
 // weather api gives celsius
@@ -55,14 +78,16 @@ export function formatWind(kmh, unit) {
 
 // commute times are saved like "17:30"
 export function formatTime(time, timeFormat) {
-  // Firestore stores HH:mm. Map refresh labels may also include seconds.
+  // accepts HH:mm, or HH:mm:ss
   if (
     typeof time !== "string" ||
     !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time)
   ) {
     return "Unavailable";
   }
-  if (timeFormat !== "12h") return time;
+  if (timeFormat !== "12h") {
+    return time;
+  }
 
   // "17:30" -> ["17", "30"]
   const parts = time.split(":");
@@ -85,17 +110,22 @@ export function formatTime(time, timeFormat) {
   return hour + ":" + minute + " " + ending;
 }
 
-// Format a millisecond timestamp using the device's local time.
-// Stored commute times and transit timestamps stay unchanged.
+// turn a timestamp into a time using the phone's timezone
 export function formatTimestamp(timestamp, timeFormat, includeSeconds = false) {
-  if (!Number.isFinite(timestamp)) return "Unavailable";
+  if (!Number.isFinite(timestamp)) {
+    return "Unavailable";
+  }
   const date = new Date(timestamp);
-  if (!Number.isFinite(date.getTime())) return "Unavailable";
+  if (!Number.isFinite(date.getTime())) {
+    return "Unavailable";
+  }
   const hours = String(date.getHours()).padStart(2, "0");
   const minutes = String(date.getMinutes()).padStart(2, "0");
   const seconds = String(date.getSeconds()).padStart(2, "0");
-  return formatTime(
-    hours + ":" + minutes + (includeSeconds ? ":" + seconds : ""),
-    timeFormat,
-  );
+
+  let time = hours + ":" + minutes;
+  if (includeSeconds) {
+    time = time + ":" + seconds;
+  }
+  return formatTime(time, timeFormat);
 }

@@ -11,34 +11,42 @@ import {
 import { db } from "./firebaseConfig";
 import { getTranslinkStop } from "./translinkStops";
 
-// saved stop data
-
-// Map and Schedule must use the same authenticated user's collection.
+// the saved stops for this user in firestore
 function favouritesCollection(uid) {
-  if (!uid) throw new Error("Please sign in first.");
+  if (!uid) {
+    throw new Error("Please sign in first.");
+  }
   return collection(db, "users", uid, "favourites");
 }
 
-// Refresh the official stop data from the bundled GTFS lookup.
-// Keep the custom name and description entered by the user.
+// add the latest stop info to the user's saved name and description
 export function readSavedStop(snapshot) {
   const saved = snapshot.data();
-  const ref = String(saved.ref ?? "").trim();
+  const ref = String(saved.ref || "").trim();
   const official = getTranslinkStop(ref);
+
+  let customName = "";
+  if (typeof saved.customName === "string") {
+    customName = saved.customName;
+  }
+
+  let description = "";
+  if (typeof saved.description === "string") {
+    description = saved.description;
+  }
 
   return {
     ...saved,
     ...official,
-    ref,
+    ref: ref,
     id: snapshot.id,
-    customName: typeof saved.customName === "string" ? saved.customName : "",
-    description: typeof saved.description === "string" ? saved.description : "",
-    available: !!official,
+    customName: customName,
+    description: description,
+    available: official !== null,
   };
 }
 
-// firestore create update delete
-
+// save a new stop, or update one if there is an id
 export async function saveFavourite(
   uid,
   stop,
@@ -53,29 +61,27 @@ export async function saveFavourite(
   };
 
   if (editingId !== null) {
-    // UPDATE: Only change the user's custom information.
+    // only change the name and description
     await updateDoc(doc(favouritesCollection(uid), editingId), data);
     return;
   }
 
-  // CREATE: Use the public stop number as a stable document ID.
-  // Saving the same stop again will not create duplicate documents.
-  if (!official)
+  // the stop number is the document id, so there are no duplicates
+  if (!official) {
     throw new Error("This stop is no longer in the TransLink lookup.");
+  }
   await setDoc(doc(favouritesCollection(uid), official.ref), {
     ...official,
     ...data,
   });
 }
 
+// delete a saved stop
 export async function removeFavourite(uid, id) {
   await deleteDoc(doc(favouritesCollection(uid), id));
 }
 
-// firestore sub hook
-
-// Both screens use this hook. Firestore updates the list after saves,
-// edits and deletes, including when the user switches between tabs.
+// keeps the list of saved stops up to date, used by map and schedule
 export function useSavedStops(uid) {
   const [result, setResult] = useState({
     uid: null,
@@ -86,27 +92,34 @@ export function useSavedStops(uid) {
 
   useFocusEffect(
     useCallback(() => {
-      if (!uid) return;
+      if (!uid) {
+        return;
+      }
       let active = true;
-      setResult({ uid, items: [], status: "loading" });
+      setResult({ uid: uid, items: [], status: "loading" });
 
-      // READ: Listen only while the screen is focused.
+      // listen for changes while the screen is open
       const unsubscribe = onSnapshot(
         favouritesCollection(uid),
         (snapshot) => {
-          if (!active) return;
+          if (!active) {
+            return;
+          }
           const items = snapshot.docs.map(readSavedStop);
-          items.sort((a, b) =>
-            (a.customName || a.name || "").localeCompare(
-              b.customName || b.name || "",
-            ),
-          );
-          setResult({ uid, items, status: "ready" });
+          // sort by the name that gets shown
+          items.sort((a, b) => {
+            const first = a.customName || a.name || "";
+            const second = b.customName || b.name || "";
+            return first.localeCompare(second);
+          });
+          setResult({ uid: uid, items: items, status: "ready" });
         },
         (error) => {
-          if (!active) return;
+          if (!active) {
+            return;
+          }
           console.log("Saved stops failed:", error.code || error.message);
-          setResult({ uid, items: [], status: "error" });
+          setResult({ uid: uid, items: [], status: "error" });
         },
       );
 
@@ -117,16 +130,38 @@ export function useSavedStops(uid) {
     }, [uid, retryNumber]),
   );
 
-  // Never expose the previous account's saved stops after an account change.
-  const current = uid && result.uid === uid ? result : null;
+  // don't show stops from a different account
+  let current = null;
+  if (uid && result.uid === uid) {
+    current = result;
+  }
+
+  let items = [];
+  if (current) {
+    items = current.items;
+  }
+
+  let loading = false;
+  if (uid) {
+    loading = !current || current.status === "loading";
+  }
+
+  let errorMessage = "";
+  if (!uid) {
+    errorMessage = "Please sign in to see saved stops.";
+  } else if (current && current.status === "error") {
+    errorMessage = "Could not load saved stops.";
+  }
+
+  // changing this number makes the effect run again
+  function retry() {
+    setRetryNumber((value) => value + 1);
+  }
+
   return {
-    items: current?.items ?? [],
-    loading: !!uid && (!current || current.status === "loading"),
-    error: !uid
-      ? "Please sign in to see saved stops."
-      : current?.status === "error"
-        ? "Could not load saved stops."
-        : "",
-    retry: () => setRetryNumber((value) => value + 1),
+    items: items,
+    loading: loading,
+    error: errorMessage,
+    retry: retry,
   };
 }

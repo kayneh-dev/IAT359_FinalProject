@@ -1,6 +1,6 @@
-import { createContext, useContext, useMemo } from "react";
+import { createContext, useContext } from "react";
 
-// Existing accent selections and their stored keys are unchanged.
+// accent colours the user can pick
 export const themes = {
   red: "#B8243A",
   blue: "#6BB6E8",
@@ -22,10 +22,9 @@ const accentPalettes = {
   },
 };
 
-// Filled buttons retain a strong accent and white text; links and icons
-// use a brighter accent in dark mode for readable contrast.
+// all the colours for the chosen accent, dark if power saving is on
 export function getAppPalette(themeKey = "red", powerSaving = false) {
-  const a = accentPalettes[themeKey] ?? accentPalettes.red;
+  const a = accentPalettes[themeKey] || accentPalettes.red;
   return {
     powerSaving,
     primary: a.primary,
@@ -51,14 +50,8 @@ export function getAppPalette(themeKey = "red", powerSaving = false) {
   };
 }
 
+// shares the colours with every screen
 export const AppThemeContext = createContext(getAppPalette());
 export function useAppTheme() {
   return useContext(AppThemeContext);
-}
-
-// Every screen and reusable form can use the same global palette.
-export function useThemedStyles(createStyles) {
-  const palette = useAppTheme();
-  const styles = useMemo(() => createStyles(palette), [createStyles, palette]);
-  return { palette, styles };
 }
