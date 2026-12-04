@@ -1,5 +1,5 @@
-import { useCallback, useState } from "react";
-import { useFocusEffect } from "@react-navigation/native";
+import { useState, useEffect } from "react";
+import { useIsFocused } from "@react-navigation/native";
 import {addDoc, collection, deleteDoc, doc, onSnapshot, updateDoc,} from "firebase/firestore";
 import { db } from "./firebaseConfig";
 
@@ -139,50 +139,54 @@ export function useSavedPlaces(uid) {
   });
   const [retryNumber, setRetryNumber] = useState(0);
 
-  useFocusEffect(
-    useCallback(() => {
-      if (!uid) {
-        return;
-      }
-      let active = true;
-      setResult({ uid: uid, items: [], status: "loading" });
+  const isFocused = useIsFocused();
 
-      // listen for changes while the screen is open
-      const unsubscribe = onSnapshot(
-        savedPlacesCollection(uid),
-        (snapshot) => {
-          if (!active) {
-            return;
-          }
-          const items = [];
-          snapshot.docs.forEach((item) => {
-            try {
-              const place = normalizePlace(item.data());
-              place.id = item.id;
-              items.push(place);
-            } catch (error) {
-              // skip places with bad data
-              console.log("Invalid saved place record skipped.");
-            }
-          });
-          items.sort((a, b) => a.name.localeCompare(b.name));
-          setResult({ uid: uid, items: items, status: "ready" });
-        },
-        (error) => {
-          if (!active) {
-            return;
-          }
-          console.log("Saved places failed:", error.code || error.message);
-          setResult({ uid: uid, items: [], status: "error" });
-        },
-      );
+  useEffect(() => {
+    if (!isFocused) {
+      return;
+    }
 
-      return () => {
-        active = false;
-        unsubscribe();
-      };
-    }, [uid, retryNumber]),
-  );
+    if (!uid) {
+      return;
+    }
+    let active = true;
+    setResult({ uid: uid, items: [], status: "loading" });
+
+    // listen for changes while the screen is open
+    const unsubscribe = onSnapshot(
+      savedPlacesCollection(uid),
+      (snapshot) => {
+        if (!active) {
+          return;
+        }
+        const items = [];
+        snapshot.docs.forEach((item) => {
+          try {
+            const place = normalizePlace(item.data());
+            place.id = item.id;
+            items.push(place);
+          } catch (error) {
+            // skip places with bad data
+            console.log("Invalid saved place record skipped.");
+          }
+        });
+        items.sort((a, b) => a.name.localeCompare(b.name));
+        setResult({ uid: uid, items: items, status: "ready" });
+      },
+      (error) => {
+        if (!active) {
+          return;
+        }
+        console.log("Saved places failed:", error.code || error.message);
+        setResult({ uid: uid, items: [], status: "error" });
+      },
+    );
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [isFocused, uid, retryNumber]);
 
   // don't show places from a different account
   let current = null;

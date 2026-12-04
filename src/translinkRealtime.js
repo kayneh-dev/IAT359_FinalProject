@@ -1,6 +1,7 @@
 import GtfsRealtimeBindings from "gtfs-realtime-bindings";
 import { routeNames } from "./translinkRoutes";
 import lookups from "./translinkLookups.json";
+import { fetchBytes } from "./requests";
 
 const realtime = GtfsRealtimeBindings.transit_realtime;
 const FeedMessage = realtime.FeedMessage;
@@ -10,7 +11,7 @@ const tripStatus = TripDescriptor.ScheduleRelationship;
 const stopStatus = TripUpdate.StopTimeUpdate.ScheduleRelationship;
 
 // fetch translink feed and decode
-export async function fetchTranslinkFeed(endpoint, signal) {
+export async function fetchTranslinkFeed(endpoint) {
   let key = process.env.EXPO_PUBLIC_TRANSLINK_KEY;
   if (key) {
     key = key.trim();
@@ -20,17 +21,18 @@ export async function fetchTranslinkFeed(endpoint, signal) {
   }
 
   const url = "https://gtfsapi.translink.ca/v3/" + endpoint;
-  const response = await fetch(url + "?apikey=" + encodeURIComponent(key), {
-    signal: signal,
-  });
+  const buffer = await fetchBytes(url + "?apikey=" + encodeURIComponent(key));
+  const feed = FeedMessage.decode(new Uint8Array(buffer));
 
-  // an error page can't be decoded
-  if (!response.ok) {
-    throw new Error("TransLink returned HTTP " + response.status);
+  // don't use a feed older than 5 minutes
+  if (feed.header) {
+    const seconds = Number(feed.header.timestamp);
+    if (seconds > 0 && Date.now() - seconds * 1000 > 5 * 60 * 1000) {
+      throw new Error("TransLink feed is out of date.");
+    }
   }
 
-  const buffer = await response.arrayBuffer();
-  return FeedMessage.decode(new Uint8Array(buffer));
+  return feed;
 }
 
 // turn a feed time (in seconds) into milliseconds

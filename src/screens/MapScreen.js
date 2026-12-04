@@ -61,19 +61,6 @@ function isSameStop(first, second) {
   );
 }
 
-// don't use a feed older than 5 minutes
-function isFeedOld(feed) {
-  if (!feed.header) {
-    return false;
-  }
-  const timestamp = Number(feed.header.timestamp);
-  return (
-    Number.isFinite(timestamp) &&
-    timestamp > 0 &&
-    Date.now() - timestamp * 1000 > 300000
-  );
-}
-
 // name to show for a saved stop
 function getSavedName(fav) {
   if (fav.customName) {
@@ -266,24 +253,12 @@ export default function MapScreen({ preferences = defaultPreferences }) {
 
     let active = true;
     let timer;
-    let timeout;
-    let controller;
 
     async function loadBuses() {
-      controller = new AbortController();
-      // give up after 15 seconds
-      timeout = setTimeout(() => controller.abort(), 15000);
-
       try {
-        const feed = await fetchTranslinkFeed("gtfsposition", controller.signal);
+        const feed = await fetchTranslinkFeed("gtfsposition");
         if (!active) {
           return;
-        }
-        if (controller.signal.aborted) {
-          throw new Error("Request timed out.");
-        }
-        if (isFeedOld(feed)) {
-          throw new Error("TransLink feed is out of date.");
         }
 
         const list = [];
@@ -332,7 +307,6 @@ export default function MapScreen({ preferences = defaultPreferences }) {
           setBusError(true);
         }
       } finally {
-        clearTimeout(timeout);
         // wait for this one to finish before loading again
         if (active) {
           timer = setTimeout(loadBuses, conservePower ? 30000 : 10000);
@@ -345,11 +319,7 @@ export default function MapScreen({ preferences = defaultPreferences }) {
     // stop loading when leaving the screen
     return () => {
       active = false;
-      if (controller) {
-        controller.abort();
-      }
       clearTimeout(timer);
-      clearTimeout(timeout);
     };
   }, [activeScreen, lat, lng, conservePower]);
 
@@ -365,27 +335,12 @@ export default function MapScreen({ preferences = defaultPreferences }) {
 
     let active = true;
     let timer;
-    let timeout;
-    let controller;
 
     async function loadArrivals() {
-      controller = new AbortController();
-      // give up after 15 seconds
-      timeout = setTimeout(() => controller.abort(), 15000);
-
       try {
-        const feed = await fetchTranslinkFeed(
-          "gtfsrealtime",
-          controller.signal,
-        );
+        const feed = await fetchTranslinkFeed("gtfsrealtime");
         if (!active) {
           return;
-        }
-        if (controller.signal.aborted) {
-          throw new Error("Request timed out.");
-        }
-        if (isFeedOld(feed)) {
-          throw new Error("TransLink feed is out of date.");
         }
 
         const now = Date.now();
@@ -401,7 +356,6 @@ export default function MapScreen({ preferences = defaultPreferences }) {
           setArrivalResult({ stopId: stopId, error: true });
         }
       } finally {
-        clearTimeout(timeout);
         // wait for this one to finish before loading again
         if (active) {
           timer = setTimeout(loadArrivals, conservePower ? 60000 : 30000);
@@ -414,11 +368,7 @@ export default function MapScreen({ preferences = defaultPreferences }) {
     // stop loading when the stop changes or leaving the screen
     return () => {
       active = false;
-      if (controller) {
-        controller.abort();
-      }
       clearTimeout(timer);
-      clearTimeout(timeout);
     };
   }, [activeScreen, stopId, conservePower]);
 

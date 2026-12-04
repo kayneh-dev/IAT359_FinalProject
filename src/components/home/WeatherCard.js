@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useEffect } from "react";
 import {
   Animated,
   AccessibilityInfo,
@@ -7,7 +7,7 @@ import {
   Text,
   Pressable,
 } from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
+import { useIsFocused } from "@react-navigation/native";
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useAppTheme } from "../../theme";
 import createStyles from "../../styles/homeStyles";
@@ -37,56 +37,61 @@ export default function WeatherCard({
     weather ? weather.weather_code : null,
   );
 
-  useFocusEffect(
-    useCallback(() => {
-      // only animate the first time weather shows up
-      if (palette.powerSaving || !showWeather || hasShownWeatherIcon.current) {
-        return;
-      }
+  const isFocused = useIsFocused();
 
-      hasShownWeatherIcon.current = true;
+  // animate the icon while the screen is open
+  useEffect(() => {
+    if (!isFocused) {
+      return;
+    }
 
-      let active = true;
+    // only animate the first time weather shows up
+    if (palette.powerSaving || !showWeather || hasShownWeatherIcon.current) {
+      return;
+    }
 
-      // bounce the icon three times
-      const animation = Animated.loop(
-        Animated.sequence([
-          Animated.timing(weatherIconOffset, {
-            toValue: -5,
-            duration: 500,
-            useNativeDriver: true,
-          }),
+    hasShownWeatherIcon.current = true;
 
-          Animated.timing(weatherIconOffset, {
-            toValue: 0,
-            duration: 500,
-            useNativeDriver: true,
-          }),
-        ]),
-        {
-          iterations: 3,
-        },
-      );
+    let active = true;
 
-      // skip if reduce motion is turned on
-      AccessibilityInfo.isReduceMotionEnabled()
-        .then((reduceMotion) => {
-          if (active && !reduceMotion) {
-            animation.start();
-          }
-        })
-        .catch(() => {});
+    // bounce the icon three times
+    const animation = Animated.loop(
+      Animated.sequence([
+        Animated.timing(weatherIconOffset, {
+          toValue: -5,
+          duration: 500,
+          useNativeDriver: true,
+        }),
 
-      // stop the animation when leaving the screen
-      return () => {
-        active = false;
+        Animated.timing(weatherIconOffset, {
+          toValue: 0,
+          duration: 500,
+          useNativeDriver: true,
+        }),
+      ]),
+      {
+        iterations: 3,
+      },
+    );
 
-        animation.stop();
+    // skip if reduce motion is turned on
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((reduceMotion) => {
+        if (active && !reduceMotion) {
+          animation.start();
+        }
+      })
+      .catch(() => {});
 
-        weatherIconOffset.setValue(0);
-      };
-    }, [showWeather, weatherIconOffset, palette.powerSaving]),
-  );
+    // stop the animation when leaving the screen
+    return () => {
+      active = false;
+
+      animation.stop();
+
+      weatherIconOffset.setValue(0);
+    };
+  }, [isFocused, showWeather, weatherIconOffset, palette.powerSaving]);
 
   const hasLocationName = Boolean(locationName);
   const hasSubtitle = Boolean(subtitle);

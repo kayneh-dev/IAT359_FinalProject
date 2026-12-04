@@ -1,6 +1,6 @@
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useState, useCallback } from "react";
-import { useFocusEffect } from "@react-navigation/native";
+import { useState, useEffect } from "react";
+import { useIsFocused } from "@react-navigation/native";
 import { getDocs, collection } from "firebase/firestore";
 import {
   ActivityIndicator,
@@ -53,70 +53,74 @@ export default function HomeScreen({
   // changes when the user presses refresh
   const [refreshNumber, setRefreshNumber] = useState(0);
 
+  const isFocused = useIsFocused();
+
   // reload commutes when the screen opens or on refresh
-  useFocusEffect(
-    useCallback(() => {
-      let active = true;
+  useEffect(() => {
+    if (!isFocused) {
+      return;
+    }
 
-      setNow(new Date());
+    let active = true;
 
-      async function loadCommutes() {
-        setLoading(true);
-        setError("");
+    setNow(new Date());
 
-        // make sure the user is signed in
-        if (!uid) {
-          if (active) {
-            setError("Please sign in to view your commutes.");
+    async function loadCommutes() {
+      setLoading(true);
+      setError("");
 
-            setCommutes([]);
-            setLoading(false);
-          }
+      // make sure the user is signed in
+      if (!uid) {
+        if (active) {
+          setError("Please sign in to view your commutes.");
 
-          return;
+          setCommutes([]);
+          setLoading(false);
         }
 
-        try {
-          // get the user's saved commutes
-          const snapshot = await getDocs(
-            collection(db, "users", uid, "commutes"),
-          );
-
-          // turn the documents into an array
-          const list = snapshot.docs.map((item) => ({
-            id: item.id,
-            ...item.data(),
-          }));
-
-          if (active) {
-            setCommutes(list);
-          }
-        } catch (err) {
-          console.log("Home commutes failed:", err);
-
-          if (active) {
-            setError("Could not load commutes: " + err.message);
-          }
-        } finally {
-          if (active) {
-            setLoading(false);
-          }
-        }
+        return;
       }
 
-      // weather loads separately
-      loadCommutes();
+      try {
+        // get the user's saved commutes
+        const snapshot = await getDocs(
+          collection(db, "users", uid, "commutes"),
+        );
 
-      // update the time every minute
-      const timer = setInterval(() => setNow(new Date()), 60000);
+        // turn the documents into an array
+        const list = snapshot.docs.map((item) => ({
+          id: item.id,
+          ...item.data(),
+        }));
 
-      // clean up when leaving the screen
-      return () => {
-        active = false;
-        clearInterval(timer);
-      };
-    }, [uid, refreshNumber]),
-  );
+        if (active) {
+          setCommutes(list);
+        }
+      } catch (err) {
+        console.log("Home commutes failed:", err);
+
+        if (active) {
+          setError("Could not load commutes: " + err.message);
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
+    // weather loads separately
+    loadCommutes();
+
+    // update the time every minute
+    const timer = setInterval(() => setNow(new Date()), 60000);
+
+    // clean up when leaving the screen
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [isFocused, uid, refreshNumber]);
 
   // add the next departure time to each commute
   const upcoming = [];

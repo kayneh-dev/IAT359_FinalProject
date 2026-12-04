@@ -1,5 +1,6 @@
 import { Linking } from "react-native";
 import { validCoordinates } from "../../coordinates";
+import { fetchJson } from "../../requests";
 
 // spell out sfu and ubc before searching
 export function prepareSearchQuery(query) {
@@ -71,44 +72,33 @@ export async function findPhotonLocations(query) {
     "&limit=5&lang=en&lat=49.25&lon=-123.0&bbox=" +
     encodeURIComponent(boundingBox);
 
-  // give up after 15 seconds
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
-  try {
-    const response = await fetch(url, { signal: controller.signal });
-    if (!response.ok) {
-      throw new Error("Location server returned " + response.status);
-    }
-    const data = await response.json();
-    const results = [];
-    let features = [];
-    if (Array.isArray(data.features)) {
-      features = data.features;
-    }
-    for (let i = 0; i < features.length; i++) {
-      const feature = features[i];
-      if (!feature.geometry || feature.geometry.type !== "Point") {
-        continue;
-      }
-      const coordinates = feature.geometry.coordinates;
-      if (!Array.isArray(coordinates)) {
-        continue;
-      }
-      // longitude comes first in this data
-      const longitude = coordinates[0];
-      const latitude = coordinates[1];
-      if (!validCoordinates(latitude, longitude)) {
-        continue;
-      }
-      const address = formatPhotonAddress(feature.properties || {});
-      if (address) {
-        results.push({ latitude, longitude, address });
-      }
-    }
-    return results;
-  } finally {
-    clearTimeout(timer);
+  const data = await fetchJson(url);
+  const results = [];
+  let features = [];
+  if (Array.isArray(data.features)) {
+    features = data.features;
   }
+  for (let i = 0; i < features.length; i++) {
+    const feature = features[i];
+    if (!feature.geometry || feature.geometry.type !== "Point") {
+      continue;
+    }
+    const coordinates = feature.geometry.coordinates;
+    if (!Array.isArray(coordinates)) {
+      continue;
+    }
+    // longitude comes first in this data
+    const longitude = coordinates[0];
+    const latitude = coordinates[1];
+    if (!validCoordinates(latitude, longitude)) {
+      continue;
+    }
+    const address = formatPhotonAddress(feature.properties || {});
+    if (address) {
+      results.push({ latitude, longitude, address });
+    }
+  }
+  return results;
 }
 
 export function openLocationAttribution() {

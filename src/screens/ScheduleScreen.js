@@ -1,4 +1,4 @@
-import { useRef, useState, useCallback } from "react";
+import { useRef, useState, useEffect } from "react";
 import {
   getDocs,
   collection,
@@ -7,7 +7,7 @@ import {
   doc,
   deleteDoc,
 } from "firebase/firestore";
-import { useFocusEffect } from "@react-navigation/native";
+import { useIsFocused } from "@react-navigation/native";
 import {
   Alert,
   ActivityIndicator,
@@ -181,12 +181,16 @@ export default function ScheduleScreen({ preferences = defaultPreferences }) {
     }
   }
 
+  const isFocused = useIsFocused();
+
   // reload commutes when the screen opens
-  useFocusEffect(
-    useCallback(() => {
-      loadCommutes();
-    }, [uid]),
-  );
+  useEffect(() => {
+    if (!isFocused) {
+      return;
+    }
+
+    loadCommutes();
+  }, [isFocused, uid]);
 
   function clearLocationResults() {
     setLocationResults({

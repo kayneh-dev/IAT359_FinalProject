@@ -1,5 +1,5 @@
-import { useCallback, useState } from "react";
-import { useFocusEffect } from "@react-navigation/native";
+import { useState, useEffect } from "react";
+import { useIsFocused } from "@react-navigation/native";
 import {
   collection,
   doc,
@@ -90,45 +90,49 @@ export function useSavedStops(uid) {
   });
   const [retryNumber, setRetryNumber] = useState(0);
 
-  useFocusEffect(
-    useCallback(() => {
-      if (!uid) {
-        return;
-      }
-      let active = true;
-      setResult({ uid: uid, items: [], status: "loading" });
+  const isFocused = useIsFocused();
 
-      // listen for changes while the screen is open
-      const unsubscribe = onSnapshot(
-        favouritesCollection(uid),
-        (snapshot) => {
-          if (!active) {
-            return;
-          }
-          const items = snapshot.docs.map(readSavedStop);
-          // sort by the name that gets shown
-          items.sort((a, b) => {
-            const first = a.customName || a.name || "";
-            const second = b.customName || b.name || "";
-            return first.localeCompare(second);
-          });
-          setResult({ uid: uid, items: items, status: "ready" });
-        },
-        (error) => {
-          if (!active) {
-            return;
-          }
-          console.log("Saved stops failed:", error.code || error.message);
-          setResult({ uid: uid, items: [], status: "error" });
-        },
-      );
+  useEffect(() => {
+    if (!isFocused) {
+      return;
+    }
 
-      return () => {
-        active = false;
-        unsubscribe();
-      };
-    }, [uid, retryNumber]),
-  );
+    if (!uid) {
+      return;
+    }
+    let active = true;
+    setResult({ uid: uid, items: [], status: "loading" });
+
+    // listen for changes while the screen is open
+    const unsubscribe = onSnapshot(
+      favouritesCollection(uid),
+      (snapshot) => {
+        if (!active) {
+          return;
+        }
+        const items = snapshot.docs.map(readSavedStop);
+        // sort by the name that gets shown
+        items.sort((a, b) => {
+          const first = a.customName || a.name || "";
+          const second = b.customName || b.name || "";
+          return first.localeCompare(second);
+        });
+        setResult({ uid: uid, items: items, status: "ready" });
+      },
+      (error) => {
+        if (!active) {
+          return;
+        }
+        console.log("Saved stops failed:", error.code || error.message);
+        setResult({ uid: uid, items: [], status: "error" });
+      },
+    );
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [isFocused, uid, retryNumber]);
 
   // don't show stops from a different account
   let current = null;

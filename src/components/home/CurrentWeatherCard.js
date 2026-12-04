@@ -1,5 +1,6 @@
-import { useState, useCallback } from "react";
-import { useFocusEffect } from "@react-navigation/native";
+import { fetchJson } from "../../requests";
+import { useState, useEffect } from "react";
+import { useIsFocused } from "@react-navigation/native";
 import { resolveWeatherCity, getCurrentWeatherUrl } from "./weatherHelpers";
 import WeatherCard from "./WeatherCard";
 
@@ -16,68 +17,60 @@ export default function CurrentWeatherCard({
   const requestKey = preferredCity + "|" + refreshNumber;
   const [result, setResult] = useState(null);
 
-  useFocusEffect(
-    useCallback(() => {
-      let active = true;
-      let timeout;
-      const controller = new AbortController();
-      setResult({ key: requestKey, status: "loading", data: null });
+  const isFocused = useIsFocused();
 
-      async function loadCurrentWeather() {
-        let location;
-        try {
-          location = await resolveWeatherCity(preferredCity);
-          if (!active) {
-            return;
-          }
+  // animate the icon while the screen is open
+  useEffect(() => {
+    if (!isFocused) {
+      return;
+    }
+
+    let active = true;
+    setResult({ key: requestKey, status: "loading", data: null });
+
+    async function loadCurrentWeather() {
+      let location;
+      try {
+        location = await resolveWeatherCity(preferredCity);
+        if (!active) {
+          return;
+        }
+        setResult({
+          key: requestKey,
+          status: "loading",
+          ...location,
+          data: null,
+        });
+        const data = await fetchJson(getCurrentWeatherUrl(location.city));
+        if (!data.current || !Number.isFinite(data.current.temperature_2m)) {
+          throw new Error("Current weather data is missing");
+        }
+        if (active) {
           setResult({
             key: requestKey,
-            status: "loading",
+            status: "ready",
+            ...location,
+            data: data.current,
+          });
+        }
+      } catch (error) {
+        if (active) {
+          console.log("Current city weather request failed:", error.message);
+          setResult({
+            key: requestKey,
+            status: "error",
             ...location,
             data: null,
+            error: "Current weather unavailable.",
           });
-          timeout = setTimeout(() => controller.abort(), 15000);
-          const response = await fetch(getCurrentWeatherUrl(location.city), {
-            signal: controller.signal,
-          });
-          if (!response.ok) {
-            throw new Error("Weather server returned " + response.status);
-          }
-          const data = await response.json();
-          if (!data.current || !Number.isFinite(data.current.temperature_2m)) {
-            throw new Error("Current weather data is missing");
-          }
-          if (active) {
-            setResult({
-              key: requestKey,
-              status: "ready",
-              ...location,
-              data: data.current,
-            });
-          }
-        } catch (error) {
-          if (active) {
-            console.log("Current city weather request failed:", error.message);
-            setResult({
-              key: requestKey,
-              status: "error",
-              ...location,
-              data: null,
-              error: "Current weather unavailable.",
-            });
-          }
-        } finally {
-          clearTimeout(timeout);
         }
       }
-      loadCurrentWeather();
-      return () => {
-        active = false;
-        controller.abort();
-        clearTimeout(timeout);
-      };
-    }, [preferredCity, requestKey]),
-  );
+    }
+    loadCurrentWeather();
+    return () => {
+      active = false;
+    };
+  }, [isFocused, preferredCity, requestKey]);
 
   // don't show the old city's weather while loading
   let current = null;
